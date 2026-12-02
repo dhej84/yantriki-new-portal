@@ -7,23 +7,58 @@ const router = express.Router();
 
 // ── Helper ────────────────────────────────────────────────────────────────────
 
-async function transition(tripId, actorId, actorName, toStatus, comment, res) {
-  const { rows } = await db.query(
-    `UPDATE trips
-     SET status = $1, updated_at = NOW(), updated_by = $2
-     WHERE id = $3 AND deleted_at IS NULL
-     RETURNING *`,
-    [toStatus, actorId, tripId]
-  );
-  if (!rows[0]) return res.status(404).json({ error: 'Trip not found' });
+async function transition(tripId, actorId, actorName, toStatus, allowedFrom, comment, res, updateMetadata) {
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      'SELECT * FROM trips WHERE id = $1 AND deleted_at IS NULL FOR UPDATE',
+      [tripId]
+    );
+    if (!rows[0]) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Trip not found' });
+      return null;
+    }
 
-  await db.query(
-    `INSERT INTO workflow_events (trip_id, actor_id, actor_name, from_status, to_status, comment)
-     SELECT $1, $2, $3, status, $4, $5 FROM trips WHERE id = $1`,
-    [tripId, actorId, actorName, toStatus, comment || null]
-  );
+    const trip = rows[0];
+    if (!allowedFrom.includes(trip.status)) {
+      await client.query('ROLLBACK');
+      const action = {
+        submitted: 'submit',
+        returned: 'return',
+        reviewed: 'review',
+        approved: 'approve',
+        paid: 'mark paid'
+      }[toStatus];
+      res.status(400).json({
+        error: `Cannot ${action} a trip with status '${trip.status}'. Allowed from: ${allowedFrom.join(', ')}.`
+      });
+      return null;
+    }
 
-  return rows[0];
+    if (updateMetadata) await updateMetadata(client);
+
+    const { rows: updatedRows } = await client.query(
+      `UPDATE trips
+       SET status = $1, updated_at = NOW(), updated_by = $2
+       WHERE id = $3 AND deleted_at IS NULL
+       RETURNING *`,
+      [toStatus, actorId, tripId]
+    );
+    await client.query(
+      `INSERT INTO workflow_events (trip_id, actor_id, actor_name, from_status, to_status, comment)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [tripId, actorId, actorName, trip.status, toStatus, comment || null]
+    );
+    await client.query('COMMIT');
+    return updatedRows[0];
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 async function getRelatedEmails(tripId) {
@@ -53,7 +88,7 @@ async function getAccountsAndDirectors() {
 router.post('/:id/submit', requireAuth, async (req, res) => {
   const user = req.session.user;
   try {
-    const trip = await transition(req.params.id, user.id, user.full_name, 'submitted', null, res);
+    const trip = await transition(req.params.id, user.id, user.full_name, 'submitted', ['draft', 'returned'], null, res);
     if (!trip) return;
 
     const emails = await getRelatedEmails(req.params.id);
@@ -72,8 +107,10 @@ router.post('/:id/return', requireRole('reviewer','approver','admin'), async (re
   if (!comment) return res.status(400).json({ error: 'A comment is required when returning a trip' });
 
   try {
-    await db.query('UPDATE trips SET reviewer_comment = $1 WHERE id = $2', [comment, req.params.id]);
-    const trip = await transition(req.params.id, user.id, user.full_name, 'returned', comment, res);
+    const trip = await transition(
+      req.params.id, user.id, user.full_name, 'returned', ['submitted'], comment, res,
+      client => client.query('UPDATE trips SET reviewer_comment = $1 WHERE id = $2', [comment, req.params.id])
+    );
     if (!trip) return;
 
     const emails = await getRelatedEmails(req.params.id);
@@ -89,7 +126,9 @@ router.post('/:id/return', requireRole('reviewer','approver','admin'), async (re
 router.post('/:id/review', requireRole('reviewer','admin'), async (req, res) => {
   const user = req.session.user;
   try {
-    const trip = await transition(req.params.id, user.id, user.full_name, 'reviewed', req.body.comment || null, res);
+    const trip = await transition(
+      req.params.id, user.id, user.full_name, 'reviewed', ['submitted'], req.body.comment || null, res
+    );
     if (!trip) return;
 
     const emails = await getRelatedEmails(req.params.id);
@@ -106,12 +145,13 @@ router.post('/:id/approve', requireRole('approver','admin'), async (req, res) =>
   const user = req.session.user;
   try {
     console.log('APPROVE HIT — trip:', req.params.id, 'user:', user.username);
-    await db.query(
-      'UPDATE trips SET approved_by = $1, approved_date = NOW() WHERE id = $2',
-      [user.full_name, req.params.id]
+    const trip = await transition(
+      req.params.id, user.id, user.full_name, 'approved', ['reviewed'], req.body.comment || null, res,
+      client => client.query(
+        'UPDATE trips SET approved_by = $1, approved_date = NOW() WHERE id = $2',
+        [user.full_name, req.params.id]
+      )
     );
-    console.log('APPROVE DB UPDATE DONE');
-    const trip = await transition(req.params.id, user.id, user.full_name, 'approved', req.body.comment || null, res);
     console.log('APPROVE TRANSITION DONE', trip?.status);
     if (!trip) return;
 
@@ -130,7 +170,9 @@ router.post('/:id/approve', requireRole('approver','admin'), async (req, res) =>
 router.post('/:id/paid', requireRole('accounts','director','admin'), async (req, res) => {
   const user = req.session.user;
   try {
-    const trip = await transition(req.params.id, user.id, user.full_name, 'paid', req.body.comment || null, res);
+    const trip = await transition(
+      req.params.id, user.id, user.full_name, 'paid', ['approved'], req.body.comment || null, res
+    );
     if (!trip) return;
 
     const emails = await getRelatedEmails(req.params.id);

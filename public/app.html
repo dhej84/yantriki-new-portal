@@ -635,8 +635,8 @@ body.mode-international .domestic-col { display: none; }
     </div>
     <div class="nav-item" onclick="showPage('pending-review')">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-      Pending Review
-      <span class="nav-badge">2</span>
+      <span id="pending-review-nav-label">Pending Review</span>
+      <span class="nav-badge" id="pending-review-badge">0</span>
     </div>
   </div>
 
@@ -795,11 +795,13 @@ body.mode-international .domestic-col { display: none; }
         <div class="topbar-sub">Fill in trip details and add expense line items below</div>
       </div>
       <div class="topbar-actions">
-        <button class="btn btn-ghost" onclick="saveDraft()">Save draft</button>
-        <button class="btn btn-primary" onclick="submitTrip()">Submit for review →</button>
+        <button class="btn btn-ghost" onclick="saveDraft(event)">Save draft</button>
+        <button class="btn btn-primary" onclick="submitTrip(event)">Submit for review →</button>
       </div>
     </div>
     <div class="content">
+
+      <div id="reviewer-comment-notice" style="display:none;margin-bottom:16px;padding:10px 14px;background:#FEF3C7;border:1px solid #FDE68A;border-radius:6px;color:#92400E;font-size:13px"></div>
 
       <!-- Tracking + Mode toggle -->
       <div class="mode-toggle-wrap">
@@ -1132,8 +1134,8 @@ body.mode-international .domestic-col { display: none; }
   <div id="page-pending-review" class="page">
     <div class="topbar">
       <div>
-        <div class="topbar-title">Pending Review</div>
-        <div class="topbar-sub">Submissions assigned to you for review</div>
+        <div class="topbar-title" id="pending-review-title">Pending Review</div>
+        <div class="topbar-sub" id="pending-review-subtitle">Submissions assigned to you for review</div>
       </div>
     </div>
     <div class="content">
@@ -1454,10 +1456,53 @@ function applyRoleUI(user) {
   document.querySelector('.user-info .role').textContent =
     user.role.charAt(0).toUpperCase() + user.role.slice(1);
 
+  const queue = pendingQueueConfig(user.role);
+  if (queue) {
+    document.getElementById('pending-review-nav-label').textContent = queue.navLabel;
+    document.getElementById('pending-review-title').textContent = queue.title;
+    document.getElementById('pending-review-subtitle').textContent = queue.subtitle;
+  }
+
   // Hide pending review for travellers
   if (user.role === 'traveller') {
     document.querySelectorAll('.nav-item')[3].style.display = 'none';
   }
+}
+
+function pendingQueueConfig(role) {
+  const queues = {
+    reviewer: {
+      statuses: ['submitted'],
+      navLabel: 'Pending Review',
+      title: 'Pending Review',
+      subtitle: 'Submissions assigned to you for review'
+    },
+    approver: {
+      statuses: ['reviewed'],
+      navLabel: 'Pending Approval',
+      title: 'Pending Approval',
+      subtitle: 'Reviewed submissions awaiting your approval'
+    },
+    accounts: {
+      statuses: ['approved'],
+      navLabel: 'Pending Payment',
+      title: 'Pending Payment',
+      subtitle: 'Approved submissions awaiting payment'
+    },
+    director: {
+      statuses: ['approved'],
+      navLabel: 'Pending Payment',
+      title: 'Pending Payment',
+      subtitle: 'Approved submissions awaiting payment'
+    },
+    admin: {
+      statuses: ['submitted', 'reviewed', 'approved'],
+      navLabel: 'Workflow Queue',
+      title: 'Workflow Queue',
+      subtitle: 'Trips awaiting review, approval or payment'
+    }
+  };
+  return queues[role] || null;
 }
 
 // ── FX Rates ──────────────────────────────────────────────
@@ -1523,7 +1568,7 @@ async function loadDashboard() {
     trips.slice(0, 8).forEach(t => {
       const tr = document.createElement('tr');
       tr.style.cursor = 'pointer';
-      tr.onclick = () => openTrip(t.id);
+      tr.onclick = () => openTrip(t.id, t.status);
       tr.innerHTML = `
         <td><span class="tracking-mono">${t.tracking_no}</span></td>
         <td>${t.traveller_name}</td>
@@ -1571,15 +1616,28 @@ async function loadMySubmissions() {
 // ── Pending Review ────────────────────────────────────────
 async function loadPendingReview() {
   try {
-    const status = ['approver','admin'].includes(currentUser.role) ? 'reviewed' : 'submitted';
-    const res   = await fetch(`/api/trips?status=${status}`);
-    if (!res.ok) return;
-    const trips = await res.json();
+    const queue = currentUser && pendingQueueConfig(currentUser.role);
+    if (!queue) return;
+    const responses = await Promise.all(queue.statuses.map(status =>
+      fetch(`/api/trips?status=${status}`)
+    ));
+    if (responses.some(res => !res.ok)) return;
+    const tripsByStatus = await Promise.all(responses.map(res => res.json()));
+    const trips = queue.statuses.flatMap((status, index) =>
+      tripsByStatus[index].map(trip => ({ ...trip, queueStatus: status }))
+    );
 
     const tbody = document.querySelector('#page-pending-review .list-table tbody');
     if (!tbody) return;
     tbody.innerHTML = '';
     trips.forEach(t => {
+      const actions = {
+        submitted: `<button class="btn btn-success btn-sm" onclick="doWorkflow(${t.id}, 'review')">Accept</button>
+          <button class="btn btn-ghost btn-sm" style="color:var(--danger);border-color:#FECACA" onclick="doReturn(${t.id})">Return</button>`,
+        reviewed: `<button class="btn btn-success btn-sm" onclick="doWorkflow(${t.id}, 'approve')">Approve</button>
+          <button class="btn btn-ghost btn-sm" style="color:var(--danger);border-color:#FECACA" onclick="doReturn(${t.id})">Return</button>`,
+        approved: `<button class="btn btn-success btn-sm" onclick="doWorkflow(${t.id}, 'paid')">Mark paid</button>`
+      };
       const tr = document.createElement('tr');
       tr.innerHTML = `
         <td><span class="tracking-mono">${t.tracking_no}</span></td>
@@ -1588,35 +1646,178 @@ async function loadPendingReview() {
         <td><span class="type-badge ${t.trip_type === 'international' ? 'type-int' : 'type-dom'}">${t.trip_type === 'international' ? 'International' : 'Domestic'}</span></td>
         <td style="color:var(--text-secondary);font-size:12.5px">${fmtDate(t.created_at)}</td>
         <td style="font-weight:600">₹${Number(t.grand_total_inr || 0).toLocaleString('en-IN')}</td>
-        <td style="display:flex;gap:6px">
-          <button class="btn btn-success btn-sm" onclick="doWorkflow(${t.id}, currentUser.role === 'approver' ? 'approve' : 'review')">Accept</button>
-          <button class="btn btn-ghost btn-sm" style="color:var(--danger);border-color:#FECACA"
-            onclick="doReturn(${t.id})">Return</button>
-        </td>`;
+        <td style="display:flex;gap:6px">${actions[t.queueStatus] || ''}</td>`;
       tbody.appendChild(tr);
     });
 
-    const badge = document.querySelectorAll('.nav-badge')[1];
+    const badge = document.getElementById('pending-review-badge');
     if (badge) badge.textContent = trips.length;
   } catch (e) { console.error(e); }
 }
 
 // ── Save / Submit trip ────────────────────────────────────
-async function saveDraft()   { await saveTrip('draft'); }
-async function submitTrip()  {
-  const id = await saveTrip('draft');
-  if (!id) return;
+let busy = false;
+let currentTripId = null;
+const initialTrackingNumber = document.querySelector('.tracking-badge span')?.textContent || '';
+
+async function saveDraft(event) {
+  await saveTrip('draft', event && event.currentTarget);
+}
+
+async function submitTrip(event) {
+  if (busy) return;
+  busy = true;
+  const button = event && event.currentTarget;
+  const originalText = button && button.textContent;
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Please wait…';
+  }
+
   try {
+    const id = await saveTripRequest('draft');
+    if (!id) return;
     const res = await fetch(`/api/workflow/${id}/submit`, { method: 'POST' });
     if (res.ok) {
       showToast('Submitted! Reviewer notified by email.', 'success');
+      resetTripForm();
+      showPage('my-submissions');
       await loadDashboard();
       await loadMySubmissions();
     }
   } catch (e) { showToast('Submit failed'); }
+  finally {
+    busy = false;
+    if (button) {
+      button.disabled = false;
+      button.textContent = originalText;
+    }
+  }
 }
 
-async function saveTrip(status) {
+function resetTripForm() {
+  currentTripId = null;
+  const page = document.getElementById('page-new-trip');
+  page.querySelectorAll('input').forEach(input => { input.value = ''; });
+  page.querySelectorAll('select').forEach(select => { select.selectedIndex = 0; });
+  toggleBillable('');
+  setMode('domestic');
+
+  const rows = document.getElementById('expense-rows');
+  rows.innerHTML = '';
+  rowCounter = 0;
+  addRow();
+  addRow();
+  addRow();
+
+  const badge = document.querySelector('.tracking-badge span');
+  if (badge) badge.textContent = initialTrackingNumber;
+  const notice = document.getElementById('reviewer-comment-notice');
+  if (notice) {
+    notice.textContent = '';
+    notice.style.display = 'none';
+  }
+  calcManday();
+}
+
+async function editTrip(id) {
+  if (busy) return;
+  busy = true;
+
+  try {
+    const res = await fetch(`/api/trips/${id}`);
+    const trip = await res.json();
+    if (!res.ok) { showToast(trip.error || 'Unable to load trip'); return; }
+
+    showPage('new-trip');
+    currentTripId = trip.id;
+    setMode(trip.trip_type);
+
+    const setField = (fieldId, value) => {
+      const field = document.getElementById(fieldId);
+      if (field) field.value = value ?? '';
+    };
+    setField('f-customer-name', trip.customer_name);
+    setField('f-customer-location', trip.customer_location);
+    setField('billable-select', trip.billable);
+    toggleBillable(trip.billable);
+    setField('f-internal-category', trip.internal_category);
+    setField('f-po-number', trip.po_number);
+    setField('f-po-date', formatDateInput(trip.po_date));
+    setField('f-wo-number', trip.wo_number);
+    setField('f-wo-date', formatDateInput(trip.wo_date));
+    setField('f-invoice-number', trip.invoice_number);
+    setField('f-reviewer-id', trip.reviewer_id);
+    setField('f-approver-id', trip.approver_id);
+    setField('f-traveller-name', trip.traveller_name);
+    setField('f-vendor-code', trip.vendor_code);
+    setField('f-job-order', trip.job_order_no);
+    setField('f-travel-route', trip.travel_route);
+    setField('dest-country', trip.destination_country);
+    setField('f-start-date', formatDateInput(trip.travel_start_date));
+    setField('f-end-date', formatDateInput(trip.travel_end_date));
+    setField('manday-count', trip.manday_count);
+    updateDays();
+    calcManday();
+
+    const notice = document.getElementById('reviewer-comment-notice');
+    if (notice) {
+      notice.textContent = trip.status === 'returned'
+        ? `Reviewer comment: ${trip.reviewer_comment || 'No comment provided.'}`
+        : '';
+      notice.style.display = trip.status === 'returned' ? 'block' : 'none';
+    }
+
+    const rows = document.getElementById('expense-rows');
+    rows.innerHTML = '';
+    rowCounter = 0;
+    (trip.expense_lines || []).forEach(line => {
+      addRow();
+      const row = rows.lastElementChild;
+      row.querySelector('.col-date input').value = formatDateInput(line.expense_date);
+      row.querySelector('.col-desc input').value = line.description || '';
+      row.querySelector('.col-mode select').value = line.mode || '';
+      row.querySelector('.col-bill input').value = line.bill_no || '';
+      row.querySelector('.col-inr input').value = line.amount_inr ?? '';
+      row.querySelector('.col-curr select').value = line.currency_code === 'INR' ? '' : (line.currency_code || '');
+      row.querySelector('.col-foreign input').value = line.amount_foreign ?? '';
+      row.querySelector('.col-rate input').value = line.fx_rate ?? '';
+      row.querySelector('.col-converted input').value = line.amount_converted_inr ?? '';
+      row.querySelector('.col-ccref input').value = line.credit_card_ref || '';
+      row.querySelector('.col-remark input').value = line.remarks || '';
+    });
+    updateTotals();
+
+    const badge = document.querySelector('.tracking-badge span');
+    if (badge) badge.textContent = trip.tracking_no || '';
+  } catch (e) {
+    showToast('Unable to load trip: ' + e.message);
+  } finally {
+    busy = false;
+  }
+}
+
+async function saveTrip(status, button) {
+  if (busy) return null;
+  busy = true;
+  const originalText = button && button.textContent;
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Please wait…';
+  }
+
+  try {
+    return await saveTripRequest(status);
+  } finally {
+    busy = false;
+    if (button) {
+      button.disabled = false;
+      button.textContent = originalText;
+    }
+  }
+}
+
+async function saveTripRequest(status) {
   const lines = collectLines();
   const body  = {
     trip_type:         currentMode,
@@ -1633,7 +1834,7 @@ async function saveTrip(status) {
     approver_id:       parseInt(document.getElementById('f-approver-id')?.value) || null,
     traveller_name:    document.getElementById('f-traveller-name')?.value || null,
     vendor_code:       document.getElementById('f-vendor-code')?.value || null,
-    job_order:         document.getElementById('f-job-order')?.value || null,
+    job_order_no:      document.getElementById('f-job-order')?.value || null,
     travel_route:      document.getElementById('f-travel-route')?.value || null,
     destination_country: document.getElementById('dest-country')?.value || null,
     travel_start_date: document.getElementById('f-start-date')?.value || null,
@@ -1643,13 +1844,14 @@ async function saveTrip(status) {
   };
 
   try {
-    const res  = await fetch('/api/trips', {
-      method:  'POST',
+    const res  = await fetch(currentTripId ? `/api/trips/${currentTripId}` : '/api/trips', {
+      method:  currentTripId ? 'PUT' : 'POST',
       headers: { 'Content-Type': 'application/json' },
       body:    JSON.stringify(body)
     });
     const data = await res.json();
     if (!res.ok) { showToast(data.error || 'Save failed'); return null; }
+    currentTripId = data.id;
 
     // Update tracking badge
     const badge = document.querySelector('.tracking-badge');
@@ -1691,11 +1893,14 @@ function collectLines() {
 async function doWorkflow(tripId, action) {
   try {
     const res = await fetch(`/api/workflow/${tripId}/${action}`, { method: 'POST' });
-    if (res.ok) {
-      showToast(action.charAt(0).toUpperCase() + action.slice(1) + ' done!', 'success');
-      loadPendingReview();
-      loadDashboard();
+    if (!res.ok) {
+      const data = await res.json();
+      showToast(data.error || data.message || 'Action failed');
+      return;
     }
+    showToast(action.charAt(0).toUpperCase() + action.slice(1) + ' done!', 'success');
+    loadPendingReview();
+    loadDashboard();
   } catch (e) { showToast('Action failed'); }
 }
 
@@ -1715,7 +1920,11 @@ async function doReturn(tripId) {
   } catch (e) { showToast('Action failed'); }
 }
 
-function openTrip(id) {
+function openTrip(id, status) {
+  if (status === 'draft' || status === 'returned') {
+    editTrip(id);
+    return;
+  }
   window.location.href = '/review?id=' + id;
 }
 
@@ -1723,6 +1932,14 @@ function openTrip(id) {
 function fmtDate(d) {
   if (!d) return '—';
   return new Date(d).toLocaleDateString('en-IN', { day:'2-digit', month:'short', year:'numeric' });
+}
+
+function formatDateInput(value) {
+  if (!value) return '';
+  const isoDate = String(value).match(/^\d{4}-\d{2}-\d{2}/);
+  if (isoDate) return isoDate[0];
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10);
 }
 
 function fmtLakh(n) {
@@ -1749,7 +1966,7 @@ function statusPill(s) {
 
 function actionBtn(t) {
   if (t.status === 'draft' || t.status === 'returned')
-    return `<button class="btn btn-ghost btn-sm" onclick="openTrip(${t.id})">Edit</button>`;
+    return `<button class="btn btn-ghost btn-sm" onclick="editTrip(${t.id})">Edit</button>`;
   return `<button class="btn btn-ghost btn-sm" onclick="openTrip(${t.id})">View</button>`;
 }
 
