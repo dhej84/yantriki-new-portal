@@ -635,8 +635,8 @@ body.mode-international .domestic-col { display: none; }
     </div>
     <div class="nav-item" onclick="showPage('pending-review')">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-      Pending Review
-      <span class="nav-badge">2</span>
+      <span id="pending-review-nav-label">Pending Review</span>
+      <span class="nav-badge" id="pending-review-badge">0</span>
     </div>
   </div>
 
@@ -1134,8 +1134,8 @@ body.mode-international .domestic-col { display: none; }
   <div id="page-pending-review" class="page">
     <div class="topbar">
       <div>
-        <div class="topbar-title">Pending Review</div>
-        <div class="topbar-sub">Submissions assigned to you for review</div>
+        <div class="topbar-title" id="pending-review-title">Pending Review</div>
+        <div class="topbar-sub" id="pending-review-subtitle">Submissions assigned to you for review</div>
       </div>
     </div>
     <div class="content">
@@ -1456,10 +1456,53 @@ function applyRoleUI(user) {
   document.querySelector('.user-info .role').textContent =
     user.role.charAt(0).toUpperCase() + user.role.slice(1);
 
+  const queue = pendingQueueConfig(user.role);
+  if (queue) {
+    document.getElementById('pending-review-nav-label').textContent = queue.navLabel;
+    document.getElementById('pending-review-title').textContent = queue.title;
+    document.getElementById('pending-review-subtitle').textContent = queue.subtitle;
+  }
+
   // Hide pending review for travellers
   if (user.role === 'traveller') {
     document.querySelectorAll('.nav-item')[3].style.display = 'none';
   }
+}
+
+function pendingQueueConfig(role) {
+  const queues = {
+    reviewer: {
+      statuses: ['submitted'],
+      navLabel: 'Pending Review',
+      title: 'Pending Review',
+      subtitle: 'Submissions assigned to you for review'
+    },
+    approver: {
+      statuses: ['reviewed'],
+      navLabel: 'Pending Approval',
+      title: 'Pending Approval',
+      subtitle: 'Reviewed submissions awaiting your approval'
+    },
+    accounts: {
+      statuses: ['approved'],
+      navLabel: 'Pending Payment',
+      title: 'Pending Payment',
+      subtitle: 'Approved submissions awaiting payment'
+    },
+    director: {
+      statuses: ['approved'],
+      navLabel: 'Pending Payment',
+      title: 'Pending Payment',
+      subtitle: 'Approved submissions awaiting payment'
+    },
+    admin: {
+      statuses: ['submitted', 'reviewed', 'approved'],
+      navLabel: 'Workflow Queue',
+      title: 'Workflow Queue',
+      subtitle: 'Trips awaiting review, approval or payment'
+    }
+  };
+  return queues[role] || null;
 }
 
 // ── FX Rates ──────────────────────────────────────────────
@@ -1573,15 +1616,28 @@ async function loadMySubmissions() {
 // ── Pending Review ────────────────────────────────────────
 async function loadPendingReview() {
   try {
-    const status = ['approver','admin'].includes(currentUser.role) ? 'reviewed' : 'submitted';
-    const res   = await fetch(`/api/trips?status=${status}`);
-    if (!res.ok) return;
-    const trips = await res.json();
+    const queue = currentUser && pendingQueueConfig(currentUser.role);
+    if (!queue) return;
+    const responses = await Promise.all(queue.statuses.map(status =>
+      fetch(`/api/trips?status=${status}`)
+    ));
+    if (responses.some(res => !res.ok)) return;
+    const tripsByStatus = await Promise.all(responses.map(res => res.json()));
+    const trips = queue.statuses.flatMap((status, index) =>
+      tripsByStatus[index].map(trip => ({ ...trip, queueStatus: status }))
+    );
 
     const tbody = document.querySelector('#page-pending-review .list-table tbody');
     if (!tbody) return;
     tbody.innerHTML = '';
     trips.forEach(t => {
+      const actions = {
+        submitted: `<button class="btn btn-success btn-sm" onclick="doWorkflow(${t.id}, 'review')">Accept</button>
+          <button class="btn btn-ghost btn-sm" style="color:var(--danger);border-color:#FECACA" onclick="doReturn(${t.id})">Return</button>`,
+        reviewed: `<button class="btn btn-success btn-sm" onclick="doWorkflow(${t.id}, 'approve')">Approve</button>
+          <button class="btn btn-ghost btn-sm" style="color:var(--danger);border-color:#FECACA" onclick="doReturn(${t.id})">Return</button>`,
+        approved: `<button class="btn btn-success btn-sm" onclick="doWorkflow(${t.id}, 'paid')">Mark paid</button>`
+      };
       const tr = document.createElement('tr');
       tr.innerHTML = `
         <td><span class="tracking-mono">${t.tracking_no}</span></td>
@@ -1590,15 +1646,11 @@ async function loadPendingReview() {
         <td><span class="type-badge ${t.trip_type === 'international' ? 'type-int' : 'type-dom'}">${t.trip_type === 'international' ? 'International' : 'Domestic'}</span></td>
         <td style="color:var(--text-secondary);font-size:12.5px">${fmtDate(t.created_at)}</td>
         <td style="font-weight:600">₹${Number(t.grand_total_inr || 0).toLocaleString('en-IN')}</td>
-        <td style="display:flex;gap:6px">
-          <button class="btn btn-success btn-sm" onclick="doWorkflow(${t.id}, currentUser.role === 'approver' ? 'approve' : 'review')">Accept</button>
-          <button class="btn btn-ghost btn-sm" style="color:var(--danger);border-color:#FECACA"
-            onclick="doReturn(${t.id})">Return</button>
-        </td>`;
+        <td style="display:flex;gap:6px">${actions[t.queueStatus] || ''}</td>`;
       tbody.appendChild(tr);
     });
 
-    const badge = document.querySelectorAll('.nav-badge')[1];
+    const badge = document.getElementById('pending-review-badge');
     if (badge) badge.textContent = trips.length;
   } catch (e) { console.error(e); }
 }
@@ -1841,11 +1893,14 @@ function collectLines() {
 async function doWorkflow(tripId, action) {
   try {
     const res = await fetch(`/api/workflow/${tripId}/${action}`, { method: 'POST' });
-    if (res.ok) {
-      showToast(action.charAt(0).toUpperCase() + action.slice(1) + ' done!', 'success');
-      loadPendingReview();
-      loadDashboard();
+    if (!res.ok) {
+      const data = await res.json();
+      showToast(data.error || data.message || 'Action failed');
+      return;
     }
+    showToast(action.charAt(0).toUpperCase() + action.slice(1) + ' done!', 'success');
+    loadPendingReview();
+    loadDashboard();
   } catch (e) { showToast('Action failed'); }
 }
 
