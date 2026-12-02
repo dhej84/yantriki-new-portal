@@ -327,6 +327,7 @@ hr.divider{border:none;border-top:1px solid var(--border);margin:18px 0}
 <script>
 let currentUser = null;
 let currentTrip = null;
+let busy = false;
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 async function init() {
@@ -534,7 +535,7 @@ function renderActionPanel(t) {
   if (role === 'traveller' && ['draft','returned'].includes(status)) {
     panel.style.display = 'block';
     heading.innerHTML   = '⬆ Submit this trip';
-    buttons.innerHTML   = `<button class="btn btn-primary btn-lg" onclick="doAction('submit')">Submit for review →</button>`;
+    buttons.innerHTML   = `<button class="btn btn-primary btn-lg" onclick="doAction('submit', event)">Submit for review →</button>`;
     return;
   }
 
@@ -543,8 +544,8 @@ function renderActionPanel(t) {
     panel.style.display = 'block';
     heading.innerHTML   = '✓ Review this trip';
     buttons.innerHTML   = `
-      <button class="btn btn-success btn-lg" onclick="doAction('review')">Accept &amp; pass to approver</button>
-      <button class="btn btn-warning btn-lg" onclick="doAction('return')">Return with comments</button>`;
+      <button class="btn btn-success btn-lg" onclick="doAction('review', event)">Accept &amp; pass to approver</button>
+      <button class="btn btn-warning btn-lg" onclick="doAction('return', event)">Return with comments</button>`;
     return;
   }
 
@@ -553,8 +554,8 @@ function renderActionPanel(t) {
     panel.style.display = 'block';
     heading.innerHTML   = '✓ Approve this trip';
     buttons.innerHTML   = `
-      <button class="btn btn-success btn-lg" onclick="doAction('approve')">Approve expenses</button>
-      <button class="btn btn-danger btn-lg" onclick="doAction('return')">Return with comments</button>`;
+      <button class="btn btn-success btn-lg" onclick="doAction('approve', event)">Approve expenses</button>
+      <button class="btn btn-danger btn-lg" onclick="doAction('return', event)">Return with comments</button>`;
     return;
   }
 
@@ -562,26 +563,35 @@ function renderActionPanel(t) {
   if (['accounts','director','admin'].includes(role) && status === 'approved') {
     panel.style.display = 'block';
     heading.innerHTML   = '💳 Mark as paid';
-    buttons.innerHTML   = `<button class="btn btn-success btn-lg" onclick="doAction('paid')">Mark as paid</button>`;
+    buttons.innerHTML   = `<button class="btn btn-success btn-lg" onclick="doAction('paid', event)">Mark as paid</button>`;
     return;
   }
 }
 
 // ── Workflow actions ──────────────────────────────────────────────────────────
-async function doAction(action) {
-  const comment = document.getElementById('action-comment').value.trim();
-
-  if (action === 'return' && !comment) {
-    showToast('Please add a comment before returning.', 'danger');
-    document.getElementById('action-comment').focus();
-    return;
+async function doAction(action, event) {
+  if (busy) return;
+  busy = true;
+  const button = event && event.currentTarget;
+  const originalText = button && button.textContent;
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Please wait…';
   }
 
-  const endpoint = action === 'submit'
-    ? `/api/workflow/${currentTrip.id}/submit`
-    : `/api/workflow/${currentTrip.id}/${action}`;
-
   try {
+    const comment = document.getElementById('action-comment').value.trim();
+
+    if (action === 'return' && !comment) {
+      showToast('Please add a comment before returning.', 'danger');
+      document.getElementById('action-comment').focus();
+      return;
+    }
+
+    const endpoint = action === 'submit'
+      ? `/api/workflow/${currentTrip.id}/submit`
+      : `/api/workflow/${currentTrip.id}/${action}`;
+
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -596,6 +606,12 @@ async function doAction(action) {
     setTimeout(() => loadTrip(currentTrip.id), 800);
   } catch (e) {
     showToast('Request failed: ' + e.message, 'danger');
+  } finally {
+    busy = false;
+    if (button) {
+      button.disabled = false;
+      button.textContent = originalText;
+    }
   }
 }
 
