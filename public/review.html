@@ -433,12 +433,17 @@ function renderExpenses(t) {
 
   lines.forEach(l => {
     totalINR       += Number(l.amount_inr || 0);
-    totalConverted += Number(l.amount_converted_inr || 0);
+    totalConverted += l.currency_code === 'INR'
+      ? Number(l.amount_inr || 0)
+      : Number(l.amount_converted_inr || 0);
 
-    const attachLink = t.attachments?.find(a => a.expense_line_id === l.id)
-      ? `<span class="attach-link" onclick="downloadFile(${t.attachments.find(a=>a.expense_line_id===l.id).id})">
-           📎 ${t.attachments.find(a=>a.expense_line_id===l.id).file_name}
-         </span>`
+    const lineAttachments = (t.attachments || []).filter(a => Number(a.expense_line_id) === Number(l.id));
+    const attachLink = lineAttachments.length
+      ? lineAttachments.map(a =>
+          `<a class="attach-link" href="/api/files/${encodeURIComponent(a.id)}" download="${escapeHtml(a.file_name)}">
+             ${escapeHtml(a.file_name)}
+           </a>`
+        ).join('<br>')
       : '<span style="color:var(--text-muted);font-size:12px">None</span>';
 
     tbody.innerHTML += `<tr>
@@ -448,14 +453,14 @@ function renderExpenses(t) {
       <td style="font-family:var(--mono);font-size:12px">${l.bill_no || '—'}</td>
       <td style="text-align:right;font-weight:500">
         ${l.is_advance_deduction
-          ? `<span style="color:var(--danger)">−₹${Math.abs(Number(l.amount_inr)).toLocaleString('en-IN')}</span>`
-          : `₹${Number(l.amount_inr).toLocaleString('en-IN')}`}
+          ? `<span style="color:var(--danger)">−₹${formatMoney(Math.abs(Number(l.amount_inr)))}</span>`
+          : `₹${formatMoney(l.amount_inr)}`}
       </td>
       ${isIntl ? `
         <td>${l.currency_code || 'INR'}</td>
-        <td style="text-align:right">${l.amount_foreign ? Number(l.amount_foreign).toLocaleString() : '—'}</td>
+        <td style="text-align:right">${l.amount_foreign ? formatMoney(l.amount_foreign) : '—'}</td>
         <td style="font-family:var(--mono);font-size:12px">${l.fx_rate ? Number(l.fx_rate).toFixed(4) : '—'}</td>
-        <td style="text-align:right;font-weight:500">${l.amount_converted_inr ? '₹'+Number(l.amount_converted_inr).toLocaleString('en-IN') : '—'}</td>
+        <td style="text-align:right;font-weight:500">${l.amount_converted_inr ? '₹' + formatMoney(l.amount_converted_inr) : '—'}</td>
         <td style="font-family:var(--mono);font-size:12px">${l.credit_card_ref || '—'}</td>` : ''}
       <td style="color:var(--text-secondary)">${l.remarks || '—'}</td>
       <td>${attachLink}</td>
@@ -466,8 +471,8 @@ function renderExpenses(t) {
   const tfoot = document.getElementById('expense-tfoot');
   tfoot.innerHTML = `<tr>
     <td colspan="4" style="font-size:12px;color:var(--text-secondary)">Total</td>
-    <td style="text-align:right">₹${totalINR.toLocaleString('en-IN')}</td>
-    ${isIntl ? `<td></td><td></td><td></td><td style="text-align:right">₹${totalConverted.toLocaleString('en-IN')}</td><td></td>` : ''}
+    <td style="text-align:right">₹${formatMoney(totalINR)}</td>
+    ${isIntl ? `<td></td><td></td><td></td><td style="text-align:right">₹${formatMoney(totalConverted)}</td><td></td>` : ''}
     <td></td><td></td>
   </tr>`;
 
@@ -476,27 +481,31 @@ function renderExpenses(t) {
   if (manday > 0) {
     document.getElementById('manday-block').style.display = 'block';
     document.getElementById('t-manday').textContent =
-      `${t.manday_count} days × ₹${Number(t.manday_rate).toLocaleString('en-IN')} = ₹${manday.toLocaleString('en-IN')}`;
+      `${t.manday_count} days × ₹${formatMoney(t.manday_rate)} = ₹${formatMoney(manday)}`;
   }
-  document.getElementById('t-grand').textContent = '₹' + Number(t.grand_total_inr || 0).toLocaleString('en-IN');
+  document.getElementById('t-grand').textContent = '₹' + formatMoney(t.grand_total_inr);
   document.getElementById('t-words').textContent = numberToWords(Math.round(Number(t.grand_total_inr || 0))) + ' only';
 }
 
 // ── Attachments ───────────────────────────────────────────────────────────────
 function renderAttachments(attachments) {
-  if (!attachments.length) return;
-  document.getElementById('attachments-card').style.display = 'block';
+  const card = document.getElementById('attachments-card');
   const list = document.getElementById('attachments-list');
   list.innerHTML = '';
+  if (!attachments.length) {
+    card.style.display = 'none';
+    return;
+  }
+  card.style.display = 'block';
   attachments.forEach(a => {
     list.innerHTML += `
       <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:var(--bg);border-radius:var(--radius);border:1px solid var(--border)">
         <div style="display:flex;align-items:center;gap:10px">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-          <span style="font-size:13px">${a.file_name}</span>
+          <span style="font-size:13px">${escapeHtml(a.file_name)}</span>
           <span style="font-size:11px;color:var(--text-muted)">${fmtDate(a.uploaded_at)}</span>
         </div>
-        <button class="btn btn-ghost btn-sm" onclick="downloadFile(${a.id})">Download</button>
+        <a class="btn btn-ghost btn-sm" href="/api/files/${encodeURIComponent(a.id)}" download="${escapeHtml(a.file_name)}">Download</a>
       </div>`;
   });
 }
@@ -615,15 +624,27 @@ async function doAction(action, event) {
   }
 }
 
-// ── File download ─────────────────────────────────────────────────────────────
-function downloadFile(attachmentId) {
-  window.open(`/api/files/${attachmentId}`, '_blank');
-}
-
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function set(id, val) {
   const el = document.getElementById(id);
   if (el) el.textContent = val || '—';
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, character => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  })[character]);
+}
+
+function formatMoney(value) {
+  return Number(value || 0).toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
 }
 
 function fmtDate(d) {

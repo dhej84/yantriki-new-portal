@@ -6,6 +6,88 @@ const router = express.Router();
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+function validateTripPayload(body, existingTrip) {
+  const tripType = body.trip_type ?? (existingTrip && existingTrip.trip_type);
+  if (!['domestic', 'international'].includes(tripType)) {
+    return { error: 'Trip type must be domestic or international.' };
+  }
+
+  const startDate = body.travel_start_date ?? (existingTrip && existingTrip.travel_start_date);
+  const endDate = body.travel_end_date ?? (existingTrip && existingTrip.travel_end_date);
+  const startTime = startDate ? Date.parse(startDate) : null;
+  const endTime = endDate ? Date.parse(endDate) : null;
+  if ((startDate !== null && startDate !== undefined && (!startDate || !Number.isFinite(startTime))) ||
+      (endDate !== null && endDate !== undefined && (!endDate || !Number.isFinite(endTime)))) {
+    return { error: 'Travel dates must be valid.' };
+  }
+  if (startTime !== null && endTime !== null && endTime < startTime) {
+    return { error: 'Travel end date cannot be before the start date.' };
+  }
+
+  const lines = body.expense_lines;
+  if (lines !== undefined && !Array.isArray(lines)) {
+    return { error: 'Expense lines must be an array.' };
+  }
+
+  const normalizedLines = [];
+  for (let index = 0; index < (lines || []).length; index++) {
+    const line = lines[index];
+    if (!line || typeof line !== 'object' || Array.isArray(line)) {
+      return { error: `Expense row ${index + 1} is invalid.` };
+    }
+
+    const readAmount = (value, label, optional) => {
+      if (optional && (value === undefined || value === null)) return { value: null };
+      if (value === undefined || value === null) {
+        return { error: `Expense row ${index + 1}: ${label} must be a non-negative number.` };
+      }
+      if ((typeof value !== 'number' && typeof value !== 'string') ||
+          (typeof value === 'string' && !value.trim())) {
+        return { error: `Expense row ${index + 1}: ${label} must be a non-negative number.` };
+      }
+      const amount = Number(value);
+      if (!Number.isFinite(amount) || amount < 0) {
+        return { error: `Expense row ${index + 1}: ${label} must be a non-negative number.` };
+      }
+      return { value: amount };
+    };
+
+    const amountINR = readAmount(line.amount_inr, 'Amount (INR)', false);
+    const amountForeign = readAmount(line.amount_foreign, 'Foreign amount', true);
+    const fxRate = readAmount(line.fx_rate, 'FX rate', true);
+    const convertedAmount = readAmount(line.amount_converted_inr, 'Converted INR', true);
+    const invalidAmount = [amountINR, amountForeign, fxRate, convertedAmount].find(result => result.error);
+    if (invalidAmount) return { error: invalidAmount.error };
+
+    const currencyCode = line.currency_code || 'INR';
+    if (currencyCode !== 'INR' &&
+        (!(amountForeign.value > 0) || !(fxRate.value > 0))) {
+      return { error: `Expense row ${index + 1}: non-INR currency requires a positive foreign amount and FX rate.` };
+    }
+
+    const amountConvertedINR = currencyCode === 'INR'
+      ? null
+      : Math.round((amountForeign.value * fxRate.value + Number.EPSILON) * 100) / 100;
+    if (amountConvertedINR !== null && !Number.isFinite(amountConvertedINR)) {
+      return { error: `Expense row ${index + 1}: converted INR amount is too large.` };
+    }
+
+    normalizedLines.push({
+      ...line,
+      currency_code: currencyCode,
+      amount_inr: amountINR.value,
+      amount_foreign: amountForeign.value,
+      fx_rate: fxRate.value,
+      amount_converted_inr: amountConvertedINR
+    });
+  }
+
+  return {
+    tripType,
+    lines: normalizedLines
+  };
+}
+
 function buildTrackingNo(type, id) {
   const prefix = type === 'international' ? 'INT' : 'DOM';
   const year   = new Date().getFullYear();
@@ -17,7 +99,7 @@ async function recalcTotals(client, tripId) {
   const { rows } = await client.query(
     `SELECT
        COALESCE(SUM(CASE WHEN is_advance_deduction THEN -amount_inr ELSE amount_inr END), 0) AS total_inr,
-       COALESCE(SUM(CASE WHEN currency_code <> 'INR' THEN amount_converted_inr ELSE 0 END), 0) AS total_converted
+       COALESCE(SUM(CASE WHEN currency_code <> 'INR' THEN amount_converted_inr ELSE amount_inr END), 0) AS total_converted
      FROM expense_lines WHERE trip_id = $1`,
     [tripId]
   );
@@ -128,7 +210,9 @@ router.get('/:id', requireAuth, async (req, res) => {
 router.post('/', requireAuth, async (req, res) => {
   const user  = req.session.user;
   const body  = req.body;
-  const lines = body.expense_lines || [];
+  const validation = validateTripPayload(body, null);
+  if (validation.error) return res.status(400).json({ error: validation.error });
+  const lines = validation.lines;
 
   const client = await db.pool.connect();
   try {
@@ -149,7 +233,7 @@ router.post('/', requireAuth, async (req, res) => {
          ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,'TEMP')
        RETURNING id`,
       [
-        body.trip_type        || 'domestic',
+        validation.tripType,
         'draft',
         body.billable         || 'customer',
         body.internal_category || null,
@@ -177,7 +261,7 @@ router.post('/', requireAuth, async (req, res) => {
     );
 
     const tripId     = tripRes.rows[0].id;
-    const trackingNo = buildTrackingNo(body.trip_type, tripId);
+    const trackingNo = buildTrackingNo(validation.tripType, tripId);
     await client.query('UPDATE trips SET tracking_no = $1 WHERE id = $2', [trackingNo, tripId]);
 
     // Insert expense lines
@@ -195,11 +279,11 @@ router.post('/', requireAuth, async (req, res) => {
           l.description           || null,
           l.mode                  || null,
           l.bill_no               || null,
-          l.amount_inr            || 0,
-          l.currency_code         || 'INR',
-          l.amount_foreign        || null,
-          l.fx_rate               || null,
-          l.amount_converted_inr  || null,
+          l.amount_inr,
+          l.currency_code,
+          l.amount_foreign,
+          l.fx_rate,
+          l.amount_converted_inr,
           l.credit_card_ref       || null,
           l.is_advance_deduction  || false,
           l.remarks               || null
@@ -233,7 +317,6 @@ router.post('/', requireAuth, async (req, res) => {
 router.put('/:id', requireAuth, async (req, res) => {
   const user  = req.session.user;
   const body  = req.body;
-  const lines = body.expense_lines;
 
   const client = await db.pool.connect();
   try {
@@ -241,13 +324,26 @@ router.put('/:id', requireAuth, async (req, res) => {
 
     // Only travellers (own trip) or admin can edit; and only if draft/returned
     const existing = await client.query('SELECT * FROM trips WHERE id = $1 AND deleted_at IS NULL', [req.params.id]);
-    if (!existing.rows[0]) return res.status(404).json({ error: 'Trip not found' });
+    if (!existing.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Trip not found' });
+    }
 
     const trip = existing.rows[0];
-    if (user.role === 'traveller' && trip.traveller_id !== user.id)
+    if (user.role === 'traveller' && trip.traveller_id !== user.id) {
+      await client.query('ROLLBACK');
       return res.status(403).json({ error: 'Not your trip' });
-    if (!['draft','returned'].includes(trip.status) && user.role !== 'admin')
+    }
+    if (!['draft','returned'].includes(trip.status) && user.role !== 'admin') {
+      await client.query('ROLLBACK');
       return res.status(400).json({ error: `Cannot edit a trip in '${trip.status}' status` });
+    }
+
+    const validation = validateTripPayload(body, trip);
+    if (validation.error) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: validation.error });
+    }
 
     await client.query(
       `UPDATE trips SET
@@ -262,7 +358,7 @@ router.put('/:id', requireAuth, async (req, res) => {
          updated_by=$22, updated_at=NOW()
        WHERE id = $23`,
       [
-        body.trip_type         || trip.trip_type,
+        validation.tripType,
         body.billable          || trip.billable,
         body.internal_category ?? trip.internal_category,
         body.customer_name     ?? trip.customer_name,
@@ -289,24 +385,43 @@ router.put('/:id', requireAuth, async (req, res) => {
     );
 
     // Replace expense lines if provided
-    if (Array.isArray(lines)) {
+    if (Array.isArray(body.expense_lines)) {
+      const oldAttachments = await client.query(
+        `SELECT e.id AS expense_line_id, e.line_order, a.id AS attachment_id
+         FROM attachments a
+         JOIN expense_lines e ON e.id = a.expense_line_id
+         WHERE e.trip_id = $1`,
+        [req.params.id]
+      );
       await client.query('DELETE FROM expense_lines WHERE trip_id = $1', [req.params.id]);
-      for (let i = 0; i < lines.length; i++) {
-        const l = lines[i];
-        await client.query(
+      const insertedLineIds = new Map();
+      for (let i = 0; i < validation.lines.length; i++) {
+        const l = validation.lines[i];
+        const inserted = await client.query(
           `INSERT INTO expense_lines
              (trip_id, line_order, expense_date, description, mode, bill_no,
               amount_inr, currency_code, amount_foreign, fx_rate, amount_converted_inr,
               credit_card_ref, is_advance_deduction, remarks)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+           RETURNING id, line_order`,
           [
             req.params.id, i,
             l.expense_date || null, l.description || null, l.mode || null, l.bill_no || null,
-            l.amount_inr || 0, l.currency_code || 'INR',
-            l.amount_foreign || null, l.fx_rate || null, l.amount_converted_inr || null,
+            l.amount_inr, l.currency_code,
+            l.amount_foreign, l.fx_rate, l.amount_converted_inr,
             l.credit_card_ref || null, l.is_advance_deduction || false, l.remarks || null
           ]
         );
+        insertedLineIds.set(inserted.rows[0].line_order, inserted.rows[0].id);
+      }
+      for (const attachment of oldAttachments.rows) {
+        const newExpenseLineId = insertedLineIds.get(attachment.line_order);
+        if (newExpenseLineId) {
+          await client.query(
+            'UPDATE attachments SET expense_line_id = $1 WHERE id = $2',
+            [newExpenseLineId, attachment.attachment_id]
+          );
+        }
       }
     }
 
