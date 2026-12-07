@@ -392,13 +392,18 @@ body {
   border-color: var(--border-focus);
   box-shadow: 0 0 0 2px rgba(232,114,12,.1);
 }
+.expense-table input.amount-invalid,
+#manday-count.amount-invalid {
+  border-color: var(--danger) !important;
+  box-shadow: 0 0 0 1px var(--danger) !important;
+}
 .expense-table select { cursor: pointer; appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%236B7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 7px center; padding-right: 22px; }
 
 .col-date { min-width: 110px; }
 .col-desc { min-width: 200px; }
 .col-mode { min-width: 130px; }
 .col-bill { min-width: 100px; }
-.col-inr  { min-width: 100px; }
+.col-inr  { min-width: 130px; }
 .col-curr { min-width: 70px; }
 .col-foreign { min-width: 100px; }
 .col-rate { min-width: 90px; }
@@ -438,6 +443,10 @@ body.mode-international .domestic-col { display: none; }
 }
 .attach-btn:hover { background: #DBEAFE; }
 .attach-count { font-weight: 600; }
+.attachment-row-list { display:flex; flex-direction:column; gap:4px; margin-top:5px; max-width:180px; }
+.attachment-row-item { display:flex; align-items:center; gap:5px; font-size:11px; }
+.attachment-row-name { overflow-wrap:anywhere; }
+.attachment-remove { border:0; background:transparent; color:var(--danger); cursor:pointer; font-weight:700; padding:0 3px; }
 
 .del-btn {
   width: 26px; height: 26px;
@@ -809,7 +818,7 @@ body.mode-international .domestic-col { display: none; }
           <div>
             <div class="tracking-badge">
               <div class="dot"></div>
-              <span>YTS-DOM-2024-0005</span>
+              <span>Number assigned on save</span>
             </div>
           </div>
           <div style="font-size:12px;color:var(--text-muted)">Auto-generated · Draft</div>
@@ -1011,7 +1020,7 @@ body.mode-international .domestic-col { display: none; }
             <div class="total-item" id="intl-total-block" style="display:none">
               <div class="label">Man-day charges</div>
               <div style="display:flex;gap:8px;align-items:center;margin-top:4px">
-                <input type="number" placeholder="Days" style="width:64px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px;font-family:var(--font);" id="manday-count" oninput="calcManday()">
+                <input type="number" placeholder="Days" min="0" step="1" style="width:64px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px;font-family:var(--font);" id="manday-count" oninput="handleAmountInput(this, calcManday)" onpaste="handleAmountPaste(event, this, calcManday)" onkeydown="blockInvalidAmountKeys(event)">
                 <span style="font-size:12px;color:var(--text-secondary)">× ₹8,000</span>
                 <span id="manday-total" style="font-weight:600">₹0</span>
               </div>
@@ -1206,12 +1215,12 @@ function setMode(mode) {
 
   // tracking number prefix
   const badgeSpan = document.querySelector('.tracking-badge span');
-  if (badgeSpan) {
+  if (badgeSpan && /^YTS-(DOM|INT)-\d{4}-\d+$/.test(badgeSpan.textContent.trim())) {
     const current = badgeSpan.textContent;
     if (mode === 'domestic') {
-      badgeSpan.textContent = current.replace('YTS-INT-', 'YTS-DOM-');
+      badgeSpan.textContent = current.replace(/^YTS-(DOM|INT)-/, 'YTS-DOM-');
     } else {
-      badgeSpan.textContent = current.replace('YTS-DOM-', 'YTS-INT-');
+      badgeSpan.textContent = current.replace(/^YTS-(DOM|INT)-/, 'YTS-INT-');
     }
   }
 
@@ -1225,10 +1234,23 @@ function setMode(mode) {
   // man-day block
   document.getElementById('intl-total-block').style.display = mode === 'international' ? 'block' : 'none';
 
+  document.querySelectorAll('#expense-rows tr').forEach(row => {
+    const currency = row.querySelector('.col-curr select');
+    if (mode === 'domestic' && currency) currency.value = '';
+    configureRowCurrency(row.id.replace('row-', ''), false);
+  });
+
   updateTotals();
 }
 
 const MODES = ['Flight','Taxi','Train','Bus','Hotel','Food','Mobile bill','Internet','Immigration','Insurance','Other'];
+
+function formatMoney(value) {
+  return Number(value || 0).toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+}
 
 function addRow(data) {
   rowCounter++;
@@ -1246,27 +1268,30 @@ function addRow(data) {
       </select>
     </td>
     <td class="col-bill"><input type="text" placeholder="e.g. II013427" /></td>
-    <td class="col-inr"><input type="number" placeholder="0.00" min="0" step="0.01" oninput="updateTotals()" style="text-align:right" /></td>
+    <td class="col-inr"><input type="number" placeholder="0.00" min="0" step="0.01" oninput="handleAmountInput(this, updateTotals)" onpaste="handleAmountPaste(event, this, updateTotals)" onkeydown="blockInvalidAmountKeys(event)" onblur="roundMoneyInput(this); updateTotals()" style="text-align:right" /></td>
     <td class="col-curr fx-col">
-      <select onchange="applyFX(${id})">
+      <select onchange="handleCurrencyChange(${id})">
         <option value="">INR</option>
         ${Object.keys(FX).map(c=>`<option>${c}</option>`).join('')}
       </select>
     </td>
-    <td class="col-foreign fx-col"><input type="number" placeholder="0.00" min="0" step="0.01" oninput="applyFX(${id})" id="foreign-${id}" style="text-align:right" /></td>
+    <td class="col-foreign fx-col"><input type="number" placeholder="0.00" min="0" step="0.01" oninput="handleAmountInput(this, () => applyFX(${id}))" onpaste="handleAmountPaste(event, this, () => applyFX(${id}))" onkeydown="blockInvalidAmountKeys(event)" onblur="roundMoneyInput(this); applyFX(${id})" id="foreign-${id}" style="text-align:right" /></td>
     <td class="col-rate fx-col">
       <div class="fx-rate-cell">
-        <input type="number" placeholder="rate" step="0.0001" id="rate-${id}" oninput="applyFX(${id})" style="text-align:right" />
+        <input type="number" placeholder="rate" min="0" step="0.01" id="rate-${id}" oninput="handleAmountInput(this, () => applyFX(${id}))" onpaste="handleAmountPaste(event, this, () => applyFX(${id}))" onkeydown="blockInvalidAmountKeys(event)" onblur="roundMoneyInput(this); applyFX(${id})" style="text-align:right" />
       </div>
     </td>
-    <td class="col-converted fx-col"><input type="number" placeholder="0.00" readonly id="converted-${id}" style="text-align:right;background:var(--bg);color:var(--text-secondary)" /></td>
+    <td class="col-converted fx-col"><input type="number" placeholder="0.00" min="0" step="0.01" readonly id="converted-${id}" style="text-align:right;background:var(--bg);color:var(--text-secondary)" /></td>
     <td class="col-ccref fx-col"><input type="text" placeholder="CC ref" /></td>
     <td class="col-remark"><input type="text" placeholder="Notes" /></td>
     <td class="col-attach">
-      <button class="attach-btn" onclick="handleAttach(${id})">
+      <button type="button" class="attach-btn" onclick="handleAttach(${id})">
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
         <span class="attach-count" id="attach-count-${id}">Add</span>
       </button>
+      <input id="attach-input-${id}" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" style="display:none"
+        onchange="uploadRowAttachment(${id}, this)" />
+      <div class="attachment-row-list" id="attachment-list-${id}"></div>
     </td>
     <td class="col-del">
       <button class="del-btn" onclick="removeRow(${id})" title="Remove row">
@@ -1275,29 +1300,150 @@ function addRow(data) {
     </td>
   `;
   tbody.appendChild(tr);
+  configureRowCurrency(id, false);
   updateRowCount();
   updateTotals();
 }
 
+function roundMoneyInput(input) {
+  const value = amountInputValue(input);
+  if (Number.isFinite(value) && input.value !== '') {
+    input.value = Math.max(0, Math.round((value + Number.EPSILON) * 100) / 100);
+  }
+  amountInputValue(input);
+}
+
+function normalizeAmountText(rawValue) {
+  const raw = String(rawValue);
+  const cleaned = raw.replace(/[-e]/gi, '');
+  if (!cleaned.trim()) return { value: raw.trim() ? '0' : '', invalid: false };
+  const numericValue = Number(cleaned);
+  if (!Number.isFinite(numericValue)) return { value: '', invalid: true };
+  return { value: String(Math.max(0, numericValue)), invalid: false };
+}
+
+function setAmountInputError(input, message) {
+  input.classList.toggle('amount-invalid', Boolean(message));
+  input.title = message || '';
+  if (message) input.setAttribute('aria-invalid', 'true');
+  else input.removeAttribute('aria-invalid');
+}
+
+function handleAmountInput(input, update) {
+  const wasBadInput = input.validity.badInput;
+  const normalized = normalizeAmountText(input.value);
+  input.value = normalized.value;
+  const invalid = normalized.invalid || (wasBadInput && !normalized.value);
+  setAmountInputError(input, invalid ? 'Enter a valid number greater than or equal to 0.' : '');
+  if (update) update();
+}
+
+function handleAmountPaste(event, input, update) {
+  const clipboard = event.clipboardData || window.clipboardData;
+  if (!clipboard) return;
+  event.preventDefault();
+  const normalized = normalizeAmountText(clipboard.getData('text'));
+  input.value = normalized.value;
+  setAmountInputError(input, normalized.invalid ? 'Enter a valid number greater than or equal to 0.' : '');
+  if (update) update();
+}
+
+function blockInvalidAmountKeys(event) {
+  if (['-', '+', 'e', 'E'].includes(event.key)) event.preventDefault();
+}
+
+function amountInputValue(input) {
+  if (!input) return 0;
+  const value = input.valueAsNumber;
+  const invalid = input.classList.contains('amount-invalid') ||
+    input.validity.badInput ||
+    (input.value !== '' && (!Number.isFinite(value) || value < 0));
+  setAmountInputError(
+    input,
+    invalid
+      ? (Number.isFinite(value) && value < 0
+        ? 'Amount cannot be negative.'
+        : 'Enter a valid number greater than or equal to 0.')
+      : ''
+  );
+  return !invalid && input.value !== '' ? value : 0;
+}
+
+function configureRowCurrency(id, focusForeign) {
+  const row = document.getElementById('row-' + id);
+  if (!row) return;
+
+  const currencySelect = row.querySelector('.col-curr select');
+  const currency = currencySelect?.value || 'INR';
+  const isINR = currency === 'INR';
+  const inrInput = row.querySelector('.col-inr input');
+  const foreignInput = row.querySelector('.col-foreign input');
+  const rateInput = row.querySelector('.col-rate input');
+  const convertedInput = row.querySelector('.col-converted input');
+
+  inrInput.readOnly = !isINR;
+  inrInput.style.background = isINR ? '' : 'var(--bg)';
+  inrInput.style.color = isINR ? '' : 'var(--text-secondary)';
+  foreignInput.readOnly = isINR;
+  foreignInput.style.background = isINR ? 'var(--bg)' : '';
+  foreignInput.style.color = isINR ? 'var(--text-secondary)' : '';
+  rateInput.readOnly = isINR;
+  rateInput.style.background = isINR ? 'var(--bg)' : '';
+  rateInput.style.color = isINR ? 'var(--text-secondary)' : '';
+  convertedInput.readOnly = true;
+
+  if (isINR) {
+    foreignInput.value = '';
+    rateInput.value = '';
+    convertedInput.value = '';
+    setAmountInputError(foreignInput, '');
+    setAmountInputError(rateInput, '');
+  } else {
+    applyFX(id);
+    if (focusForeign) foreignInput.focus();
+  }
+}
+
+function handleCurrencyChange(id) {
+  if (currentMode === 'domestic') {
+    const currency = document.querySelector(`#row-${id} .col-curr select`);
+    if (currency) currency.value = '';
+  }
+  configureRowCurrency(id, true);
+}
+
 function applyFX(id) {
   const currSelect = document.querySelector(`#row-${id} .col-curr select`);
-  const curr = currSelect ? currSelect.value : '';
+  const curr = currSelect?.value || 'INR';
   const foreign = parseFloat(document.getElementById('foreign-' + id)?.value) || 0;
   const rateInput = document.getElementById('rate-' + id);
   const convertedInput = document.getElementById('converted-' + id);
 
-  if (curr && FX[curr] && rateInput && !rateInput.value) {
-    rateInput.value = FX[curr].toFixed(4);
+  if (curr === 'INR') {
+    const inrInput = document.querySelector(`#row-${id} .col-inr input`);
+    if (inrInput) inrInput.readOnly = false;
+    if (document.getElementById('foreign-' + id)) document.getElementById('foreign-' + id).value = '';
+    if (rateInput) rateInput.value = '';
+    if (convertedInput) convertedInput.value = '';
+    updateTotals();
+    return;
+  }
+
+  if (curr && FX[curr] && rateInput && !rateInput.value &&
+      !rateInput.classList.contains('amount-invalid')) {
+    rateInput.value = FX[curr].toFixed(2);
   }
   const rate = parseFloat(rateInput?.value) || 0;
   if (convertedInput) {
-    convertedInput.value = foreign && rate ? (foreign * rate).toFixed(2) : '';
+    convertedInput.value = foreign && rate ? (Math.round((foreign * rate + Number.EPSILON) * 100) / 100).toFixed(2) : '';
   }
 
-  // also set the INR column
   const inrInput = document.querySelector(`#row-${id} .col-inr input`);
-  if (inrInput && curr) {
-    inrInput.value = foreign && rate ? (foreign * rate).toFixed(2) : inrInput.value;
+  if (inrInput) {
+    inrInput.readOnly = true;
+    inrInput.style.background = 'var(--bg)';
+    inrInput.style.color = 'var(--text-secondary)';
+    inrInput.value = foreign && rate ? (Math.round((foreign * rate + Number.EPSILON) * 100) / 100).toFixed(2) : '';
   }
   updateTotals();
 }
@@ -1324,9 +1470,23 @@ function updateTotals() {
     const convertedInput = row.querySelector('.col-converted input');
     const currSelect = row.querySelector('.col-curr select');
     const curr = currSelect ? currSelect.value : '';
+    const foreignInput = row.querySelector('.col-foreign input');
+    const rateInput = row.querySelector('.col-rate input');
 
-    const inr = parseFloat(inrInput?.value) || 0;
-    const converted = parseFloat(convertedInput?.value) || 0;
+    const inr = amountInputValue(inrInput);
+    const foreign = amountInputValue(foreignInput);
+    const rate = amountInputValue(rateInput);
+    const converted = amountInputValue(convertedInput);
+    if (curr && curr !== 'INR') {
+      setAmountInputError(
+        foreignInput,
+        foreign > 0 ? '' : 'Foreign amount must be greater than 0.'
+      );
+      setAmountInputError(
+        rateInput,
+        rate > 0 ? '' : 'FX rate must be greater than 0.'
+      );
+    }
 
     totalINR += inr;
     if (curr && curr !== 'INR') {
@@ -1336,12 +1496,13 @@ function updateTotals() {
     }
   });
 
-  document.getElementById('total-inr').textContent = totalINR ? '₹' + totalINR.toLocaleString('en-IN', {minimumFractionDigits:2}) : '—';
-  document.getElementById('total-converted').textContent = totalConverted ? '₹' + totalConverted.toLocaleString('en-IN', {minimumFractionDigits:2}) : '—';
+  document.getElementById('total-inr').textContent = '₹' + formatMoney(totalINR);
+  document.getElementById('total-converted').textContent = '₹' + formatMoney(totalConverted);
 
-  const mandayTotal = parseInt(document.getElementById('manday-count')?.value || 0) * 8000;
+  const mandayCount = amountInputValue(document.getElementById('manday-count'));
+  const mandayTotal = parseInt(mandayCount, 10) * 8000;
   const grand = (currentMode === 'international' ? totalConverted : totalINR) + mandayTotal;
-  document.getElementById('grand-total').textContent = '₹' + grand.toLocaleString('en-IN', {minimumFractionDigits:2});
+  document.getElementById('grand-total').textContent = '₹' + formatMoney(grand);
 
   if (grand > 0) {
     document.getElementById('total-words').textContent = numberToWords(Math.round(grand)) + ' only';
@@ -1351,15 +1512,13 @@ function updateTotals() {
 }
 
 function calcManday() {
-  document.getElementById('manday-total').textContent = '₹' + (parseInt(document.getElementById('manday-count').value || 0) * 8000).toLocaleString('en-IN');
+  const mandayCount = amountInputValue(document.getElementById('manday-count'));
+  document.getElementById('manday-total').textContent = '₹' + formatMoney(parseInt(mandayCount, 10) * 8000);
   updateTotals();
 }
 
 function handleAttach(id) {
-  const countEl = document.getElementById('attach-count-' + id);
-  const current = parseInt(countEl.textContent) || 0;
-  countEl.textContent = current + 1;
-  showToast('File attached (' + (current + 1) + ' total)');
+  document.getElementById('attach-input-' + id)?.click();
 }
 
 function toggleBillable(val) {
@@ -1576,7 +1735,7 @@ async function loadDashboard() {
         <td>${t.travel_route || '—'}</td>
         <td><span class="type-badge ${t.trip_type === 'international' ? 'type-int' : 'type-dom'}">${t.trip_type === 'international' ? 'International' : 'Domestic'}</span></td>
         <td style="color:var(--text-secondary);font-size:12.5px">${fmtDate(t.travel_start_date)}</td>
-        <td style="font-weight:600">₹${Number(t.grand_total_inr || 0).toLocaleString('en-IN')}</td>
+        <td style="font-weight:600">₹${formatMoney(t.grand_total_inr)}</td>
         <td>${statusPill(t.status)}</td>`;
       tbody.appendChild(tr);
     });
@@ -1601,7 +1760,7 @@ async function loadMySubmissions() {
         <td>${t.travel_route || '—'}</td>
         <td><span class="type-badge ${t.trip_type === 'international' ? 'type-int' : 'type-dom'}">${t.trip_type === 'international' ? 'International' : 'Domestic'}</span></td>
         <td style="color:var(--text-secondary);font-size:12.5px">${fmtDate(t.created_at)}</td>
-        <td style="font-weight:600">₹${Number(t.grand_total_inr || 0).toLocaleString('en-IN')}</td>
+        <td style="font-weight:600">₹${formatMoney(t.grand_total_inr)}</td>
         <td>${statusPill(t.status)}</td>
         <td>${actionBtn(t)}</td>`;
       tbody.appendChild(tr);
@@ -1645,7 +1804,7 @@ async function loadPendingReview() {
         <td>${t.customer_name || '—'}</td>
         <td><span class="type-badge ${t.trip_type === 'international' ? 'type-int' : 'type-dom'}">${t.trip_type === 'international' ? 'International' : 'Domestic'}</span></td>
         <td style="color:var(--text-secondary);font-size:12.5px">${fmtDate(t.created_at)}</td>
-        <td style="font-weight:600">₹${Number(t.grand_total_inr || 0).toLocaleString('en-IN')}</td>
+        <td style="font-weight:600">₹${formatMoney(t.grand_total_inr)}</td>
         <td style="display:flex;gap:6px">${actions[t.queueStatus] || ''}</td>`;
       tbody.appendChild(tr);
     });
@@ -1774,15 +1933,23 @@ async function editTrip(id) {
     (trip.expense_lines || []).forEach(line => {
       addRow();
       const row = rows.lastElementChild;
+      row.dataset.expenseLineId = line.id;
+      setRowAttachments(
+        row,
+        (trip.attachments || []).filter(attachment => Number(attachment.expense_line_id) === Number(line.id))
+      );
       row.querySelector('.col-date input').value = formatDateInput(line.expense_date);
       row.querySelector('.col-desc input').value = line.description || '';
       row.querySelector('.col-mode select').value = line.mode || '';
       row.querySelector('.col-bill input').value = line.bill_no || '';
-      row.querySelector('.col-inr input').value = line.amount_inr ?? '';
       row.querySelector('.col-curr select').value = line.currency_code === 'INR' ? '' : (line.currency_code || '');
       row.querySelector('.col-foreign input').value = line.amount_foreign ?? '';
       row.querySelector('.col-rate input').value = line.fx_rate ?? '';
       row.querySelector('.col-converted input').value = line.amount_converted_inr ?? '';
+      configureRowCurrency(row.id.replace('row-', ''), false);
+      if (line.currency_code === 'INR' || !line.currency_code) {
+        row.querySelector('.col-inr input').value = line.amount_inr ?? '';
+      }
       row.querySelector('.col-ccref input').value = line.credit_card_ref || '';
       row.querySelector('.col-remark input').value = line.remarks || '';
     });
@@ -1818,6 +1985,8 @@ async function saveTrip(status, button) {
 }
 
 async function saveTripRequest(status) {
+  if (!validateTripForm()) return null;
+
   const lines = collectLines();
   const body  = {
     trip_type:         currentMode,
@@ -1857,7 +2026,7 @@ async function saveTripRequest(status) {
     const badge = document.querySelector('.tracking-badge');
     if (badge) {
       const txt = badge.querySelector('span');
-      if (txt) txt.textContent = data.tracking_no;
+      if (txt && data.tracking_no) txt.textContent = data.tracking_no;
     }
 
     showToast('Draft saved — ' + data.tracking_no, 'success');
@@ -1865,6 +2034,195 @@ async function saveTripRequest(status) {
   } catch (e) {
     showToast('Save failed — is the server running?');
     return null;
+  }
+}
+
+function setRowAttachments(row, attachments) {
+  row._attachments = attachments;
+  const count = row.querySelector('.attach-count');
+  const list = row.querySelector('.attachment-row-list');
+  count.textContent = attachments.length
+    ? `${attachments.length} file${attachments.length === 1 ? '' : 's'}`
+    : 'Add';
+  list.replaceChildren();
+
+  attachments.forEach(attachment => {
+    const item = document.createElement('div');
+    item.className = 'attachment-row-item';
+    const name = document.createElement('a');
+    name.className = 'attachment-row-name';
+    name.href = `/api/files/${encodeURIComponent(attachment.id)}`;
+    name.download = attachment.file_name;
+    name.textContent = attachment.file_name;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'attachment-remove';
+    remove.textContent = 'X';
+    remove.title = `Remove ${attachment.file_name}`;
+    remove.setAttribute('aria-label', `Remove ${attachment.file_name}`);
+    remove.addEventListener('click', () => deleteRowAttachment(row.id, attachment.id));
+    item.append(name, remove);
+    list.appendChild(item);
+  });
+}
+
+function validateTripForm() {
+  const errors = [];
+  const requiredFields = [
+    ['f-customer-name', 'Customer name'],
+    ['f-travel-route', 'Travel route'],
+    ['f-start-date', 'Travel start date'],
+    ['f-end-date', 'Travel end date'],
+    ['f-traveller-name', 'Traveller name']
+  ];
+  requiredFields.forEach(([id, label]) => {
+    if (!document.getElementById(id).value.trim()) errors.push(label);
+  });
+
+  const startDate = document.getElementById('f-start-date').value;
+  const endDate = document.getElementById('f-end-date').value;
+  if (startDate && endDate && endDate < startDate) {
+    errors.push('End date must not be before start date');
+  }
+  if (currentMode === 'international' && !document.getElementById('dest-country').value) {
+    errors.push('Destination country');
+  }
+
+  let hasPositiveAmount = false;
+  [...document.querySelectorAll('#expense-rows tr')].forEach((row, index) => {
+    const currency = row.querySelector('.col-curr select').value || 'INR';
+    const amountInput = row.querySelector('.col-inr input');
+    const amountINR = amountInput.valueAsNumber;
+    if (amountInput.classList.contains('amount-invalid') ||
+        amountInput.validity.badInput ||
+        (amountInput.value && (!Number.isFinite(amountINR) || amountINR < 0))) {
+      errors.push(`Row ${index + 1}: Amount (INR) must be zero or greater`);
+    }
+    if (Number.isFinite(amountINR) && amountINR > 0) hasPositiveAmount = true;
+
+    if (currency !== 'INR') {
+      const foreignAmount = row.querySelector('.col-foreign input').valueAsNumber;
+      const rate = row.querySelector('.col-rate input').valueAsNumber;
+      if (!Number.isFinite(foreignAmount) || foreignAmount <= 0) {
+        errors.push(`Row ${index + 1}: foreign amount must be greater than zero`);
+      }
+      if (!Number.isFinite(rate) || rate <= 0) {
+        errors.push(`Row ${index + 1}: FX rate must be greater than zero`);
+      }
+    }
+  });
+  if (!hasPositiveAmount) errors.push('At least one expense row must have an amount greater than zero');
+
+  if (errors.length) {
+    showToast('Please correct: ' + errors.join('; ') + '.');
+    return false;
+  }
+  return true;
+}
+
+async function loadSavedExpenseLines(tripId, mapByOrder) {
+  const res = await fetch(`/api/trips/${tripId}`);
+  const trip = await res.json();
+  if (!res.ok) throw new Error(trip.error || 'Unable to load saved expense lines.');
+
+  const rows = [...document.querySelectorAll('#expense-rows tr')];
+  const lines = trip.expense_lines || [];
+  const lineIds = new Set(lines.map(line => Number(line.id)));
+  const mappingsAreCurrent = rows.every(row =>
+    row.dataset.expenseLineId && lineIds.has(Number(row.dataset.expenseLineId))
+  );
+  if (mapByOrder || (!mappingsAreCurrent && rows.length === lines.length)) {
+    rows.forEach((row, index) => {
+      if (lines[index]) row.dataset.expenseLineId = lines[index].id;
+      else delete row.dataset.expenseLineId;
+    });
+  }
+  return trip;
+}
+
+async function uploadRowAttachment(rowId, input) {
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  if (busy) { showToast('Please wait for the current operation to finish.'); return; }
+
+  if (file.size > 10 * 1024 * 1024) {
+    showToast('File is too large. Maximum size is 10 MB.');
+    return;
+  }
+  const extension = file.name.split('.').pop().toLowerCase();
+  const allowedTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
+  if (!['pdf', 'jpg', 'jpeg', 'png'].includes(extension) ||
+      (file.type && !allowedTypes.includes(file.type.toLowerCase()))) {
+    showToast('Choose a PDF, JPG, or PNG file.');
+    return;
+  }
+
+  busy = true;
+  try {
+    let row = document.getElementById('row-' + rowId);
+    if (!row) { showToast('Expense row not found.'); return; }
+
+    if (!currentTripId) {
+      const savedId = await saveTripRequest('draft');
+      if (!savedId) return;
+      await loadSavedExpenseLines(savedId, true);
+    } else {
+      await loadSavedExpenseLines(currentTripId, false);
+      row = document.getElementById('row-' + rowId);
+      if (row && !row.dataset.expenseLineId) {
+        const savedId = await saveTripRequest('draft');
+        if (!savedId) return;
+        await loadSavedExpenseLines(savedId, true);
+      }
+    }
+
+    row = document.getElementById('row-' + rowId);
+    if (!row || !row.dataset.expenseLineId) {
+      showToast('Save this expense row before attaching a file.');
+      return;
+    }
+
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('expense_line_id', row.dataset.expenseLineId);
+    const res = await fetch(`/api/files/upload/${currentTripId}`, { method: 'POST', body: formData });
+    const attachment = await res.json().catch(() => null);
+    if (!res.ok) {
+      showToast(attachment?.error || `Upload failed (${res.status}). Check the file and try again.`);
+      return;
+    }
+    if (!attachment) throw new Error('Upload succeeded, but the file details could not be read.');
+
+    setRowAttachments(row, [...(row._attachments || []), attachment]);
+    showToast('File uploaded successfully.', 'success');
+  } catch (e) {
+    showToast(e.message || 'File upload failed. Please try again.');
+  } finally {
+    busy = false;
+  }
+}
+
+async function deleteRowAttachment(rowId, attachmentId) {
+  if (busy) return;
+  busy = true;
+  try {
+    const res = await fetch(`/api/files/${attachmentId}`, { method: 'DELETE' });
+    const result = await res.json().catch(() => null);
+    if (!res.ok) {
+      showToast(result?.error || `Unable to remove attachment (${res.status}).`);
+      return;
+    }
+
+    const row = document.getElementById(rowId);
+    if (row) {
+      setRowAttachments(row, (row._attachments || []).filter(attachment => attachment.id !== attachmentId));
+    }
+    showToast('Attachment removed.', 'success');
+  } catch (e) {
+    showToast(e.message || 'Unable to remove attachment.');
+  } finally {
+    busy = false;
   }
 }
 
