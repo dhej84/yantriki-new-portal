@@ -406,7 +406,7 @@ body {
 .col-inr  { min-width: 130px; }
 .col-curr { min-width: 70px; }
 .col-foreign { min-width: 100px; }
-.col-rate { min-width: 90px; }
+.col-rate { min-width: 110px; }
 .col-converted { min-width: 100px; }
 .col-ccref { min-width: 110px; }
 .col-remark { min-width: 130px; }
@@ -1068,7 +1068,7 @@ body.mode-international .domestic-col { display: none; }
             <div class="step-label">Paid</div>
           </div>
         </div>
-        <div style="font-size:12px;color:var(--text-muted)">Reviewer: Unassigned</div>
+        <div id="workflow-assignments" style="font-size:12px;color:var(--text-muted)">Reviewer: Unassigned · Approver: Unassigned</div>
       </div>
 
     </div>
@@ -1691,10 +1691,31 @@ async function loadUsers() {
     const approvers = users.filter(u => ['approver','admin'].includes(u.role));
     const rSel = document.getElementById('f-reviewer-id');
     const aSel = document.getElementById('f-approver-id');
-    reviewers.forEach(u => { rSel.innerHTML += `<option value="${u.id}">${u.full_name} (${u.role})</option>`; });
-    approvers.forEach(u => { aSel.innerHTML += `<option value="${u.id}">${u.full_name} (${u.role})</option>`; });
+    reviewers.forEach(u => {
+      const option = new Option(`${u.full_name} (${u.role})`, u.id);
+      option.dataset.name = u.full_name;
+      rSel.add(option);
+    });
+    approvers.forEach(u => {
+      const option = new Option(`${u.full_name} (${u.role})`, u.id);
+      option.dataset.name = u.full_name;
+      aSel.add(option);
+    });
+    updateWorkflowAssignments();
   } catch(e) { console.error(e); }
 }
+
+function updateWorkflowAssignments() {
+  const reviewer = document.querySelector('#f-reviewer-id option:checked')?.dataset.name || 'Unassigned';
+  const approver = document.querySelector('#f-approver-id option:checked')?.dataset.name || 'Unassigned';
+  const assignments = document.getElementById('workflow-assignments');
+  if (assignments) {
+    assignments.textContent = `Reviewer: ${reviewer} · Approver: ${approver}`;
+  }
+}
+
+document.getElementById('f-reviewer-id').addEventListener('change', updateWorkflowAssignments);
+document.getElementById('f-approver-id').addEventListener('change', updateWorkflowAssignments);
 
 // ── Dashboard ─────────────────────────────────────────────
 async function loadDashboard() {
@@ -1908,6 +1929,7 @@ async function editTrip(id) {
     setField('f-invoice-number', trip.invoice_number);
     setField('f-reviewer-id', trip.reviewer_id);
     setField('f-approver-id', trip.approver_id);
+    updateWorkflowAssignments();
     setField('f-traveller-name', trip.traveller_name);
     setField('f-vendor-code', trip.vendor_code);
     setField('f-job-order', trip.job_order_no);
