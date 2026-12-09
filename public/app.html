@@ -665,9 +665,9 @@ body.mode-international .domestic-col { display: none; }
     </div>
   </div>
 
-  <div class="sidebar-section">
+  <div class="sidebar-section" id="admin-nav-section">
     <div class="sidebar-section-label">Admin</div>
-    <div class="nav-item">
+    <div class="nav-item" onclick="showPage('users-roles')">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
       Users &amp; Roles
     </div>
@@ -1194,6 +1194,87 @@ body.mode-international .domestic-col { display: none; }
     </div>
   </div>
 
+  <!-- ── USERS & ROLES PAGE ── -->
+  <div id="page-users-roles" class="page">
+    <div class="topbar">
+      <div>
+        <div class="topbar-title">Users &amp; Roles</div>
+        <div class="topbar-sub">Manage portal users, access and passwords</div>
+      </div>
+    </div>
+    <div class="content">
+      <div class="form-card">
+        <div class="form-card-header">
+          <div class="form-card-title" id="user-form-title">Add user</div>
+        </div>
+        <div class="form-card-body">
+          <form id="user-form" onsubmit="saveUser(event)">
+            <div class="field-grid field-grid-4">
+              <div class="field" id="user-username-field">
+                <label for="user-username">Username<span class="req">*</span></label>
+                <input id="user-username" name="username" autocomplete="off" aria-describedby="user-username-error" required>
+                <div id="user-username-error" role="alert" style="display:none;color:var(--danger);font-size:11.5px"></div>
+              </div>
+              <div class="field">
+                <label for="user-full-name">Full name<span class="req">*</span></label>
+                <input id="user-full-name" name="full_name" required>
+              </div>
+              <div class="field">
+                <label for="user-email">Email</label>
+                <input id="user-email" name="email" type="email">
+              </div>
+              <div class="field">
+                <label for="user-role">Role<span class="req">*</span></label>
+                <select id="user-role" name="role" required>
+                  <option value="traveller">Traveller</option>
+                  <option value="reviewer">Reviewer</option>
+                  <option value="approver">Approver</option>
+                  <option value="accounts">Accounts</option>
+                  <option value="director">Director</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </div>
+              <div class="field" id="user-password-field">
+                <label for="user-password">Initial password<span class="req">*</span></label>
+                <input id="user-password" name="password" type="password" minlength="8" autocomplete="new-password">
+              </div>
+              <div class="field" id="user-active-field" style="display:none;align-self:end">
+                <label><input id="user-active" type="checkbox" checked style="width:auto;margin-right:6px">Active</label>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:16px">
+              <button class="btn btn-primary" id="user-submit" type="submit">Create user</button>
+              <button class="btn btn-ghost" id="user-cancel-edit" type="button" onclick="cancelUserEdit()" style="display:none">Cancel</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div class="form-card">
+        <div class="form-card-header">
+          <div class="form-card-title">Portal users</div>
+        </div>
+        <div class="form-card-body" style="padding:0;overflow-x:auto">
+          <table class="list-table">
+            <thead>
+              <tr>
+                <th>Username</th>
+                <th>Full name</th>
+                <th>Email</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="users-table-body">
+              <tr><td colspan="6" class="empty-state">Loading users...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
 </main>
 
 <!-- Toast -->
@@ -1535,10 +1616,14 @@ function updateDays() {
 }
 
 function showPage(name) {
+  if (name === 'users-roles' && (!currentUser || currentUser.role !== 'admin')) {
+    showToast('Admin access required.');
+    return;
+  }
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.getElementById('page-' + name).classList.add('active');
-  const map = {'dashboard':0,'new-trip':1,'my-submissions':2,'pending-review':3};
+  const map = {'dashboard':0,'new-trip':1,'my-submissions':2,'pending-review':3,'users-roles':7};
   document.querySelectorAll('.nav-item')[map[name]]?.classList.add('active');
 }
 
@@ -1584,6 +1669,8 @@ addRow(); addRow(); addRow();
 <script>
 // ── Auth ──────────────────────────────────────────────────
 let currentUser = null;
+const USERNAME_PATTERN = /^[a-z0-9._-]{3,30}$/;
+const USERNAME_ERROR = 'Username must be 3 to 30 characters and contain only lowercase letters, digits, dots, underscores or hyphens.';
 
 async function initApp() {
   try {
@@ -1596,6 +1683,7 @@ async function initApp() {
     await loadMySubmissions();
     loadFxRates();
     loadUsers();
+    if (currentUser.role === 'admin') loadAdminUsers();
   } catch (e) {
     window.location.href = '/login';
   }
@@ -1608,6 +1696,9 @@ async function apiLogout() {
 
 // ── Role-based UI ─────────────────────────────────────────
 function applyRoleUI(user) {
+  document.getElementById('admin-nav-section').style.display =
+    user.role === 'admin' ? '' : 'none';
+
   // Update sidebar user pill
   document.querySelector('.avatar').textContent =
     user.full_name.split(' ').map(w => w[0]).join('').slice(0,2).toUpperCase();
@@ -1684,7 +1775,7 @@ async function loadFxRates() {
 
 async function loadUsers() {
   try {
-    const res = await fetch('/api/auth/users');
+    const res = await fetch('/api/auth/assignees');
     if (!res.ok) return;
     const users = await res.json();
     const reviewers = users.filter(u => ['reviewer','approver','admin'].includes(u.role));
@@ -1704,6 +1795,232 @@ async function loadUsers() {
     updateWorkflowAssignments();
   } catch(e) { console.error(e); }
 }
+
+let adminUsers = [];
+let editingUserId = null;
+
+function escapeHtml(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, char => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  }[char]));
+}
+
+async function loadAdminUsers() {
+  if (!currentUser || currentUser.role !== 'admin') return;
+  const tbody = document.getElementById('users-table-body');
+  try {
+    const res = await fetch('/api/auth/users');
+    const users = await res.json();
+    if (!res.ok) throw new Error(users.error || 'Could not load users');
+    adminUsers = users;
+    if (!users.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No users found.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = users.map(user => {
+      const id = escapeHtml(user.id);
+      return `<tr>
+        <td>${escapeHtml(user.username)}</td>
+        <td>${escapeHtml(user.full_name)}</td>
+        <td>${escapeHtml(user.email || '')}</td>
+        <td>${escapeHtml(user.role)}</td>
+        <td>${user.active ? 'Active' : 'Inactive'}</td>
+        <td style="white-space:nowrap">
+          <button class="btn btn-ghost btn-sm" data-user-action="edit" data-user-id="${id}">Edit</button>
+          <button class="btn btn-ghost btn-sm" data-user-action="toggle" data-user-id="${id}"${Number(user.id) === Number(currentUser.id) && user.active ? ' disabled title="You cannot deactivate your own account"' : ''}>${user.active ? 'Deactivate' : 'Activate'}</button>
+          <button class="btn btn-ghost btn-sm" data-user-action="reset" data-user-id="${id}">Reset password</button>
+        </td>
+      </tr>`;
+    }).join('');
+  } catch (err) {
+    tbody.innerHTML = '<tr><td colspan="6" class="empty-state">Could not load users.</td></tr>';
+    showToast(err.message || 'Could not load users');
+  }
+}
+
+function setUserFormMode(user) {
+  const editing = Boolean(user);
+  editingUserId = editing ? user.id : null;
+  document.getElementById('user-form-title').textContent = editing ? 'Edit user' : 'Add user';
+  document.getElementById('user-submit').textContent = editing ? 'Save changes' : 'Create user';
+  document.getElementById('user-cancel-edit').style.display = editing ? '' : 'none';
+  document.getElementById('user-password-field').style.display = editing ? 'none' : '';
+  document.getElementById('user-active-field').style.display = editing ? '' : 'none';
+  document.getElementById('user-username').required = true;
+  document.getElementById('user-password').required = !editing;
+}
+
+function showUsernameError(message) {
+  const error = document.getElementById('user-username-error');
+  error.textContent = message;
+  error.style.display = message ? 'block' : 'none';
+}
+
+function editUser(id) {
+  const user = adminUsers.find(item => Number(item.id) === Number(id));
+  if (!user) return;
+  setUserFormMode(user);
+  document.getElementById('user-username').value = user.username || '';
+  showUsernameError('');
+  document.getElementById('user-full-name').value = user.full_name || '';
+  document.getElementById('user-email').value = user.email || '';
+  document.getElementById('user-role').value = user.role;
+  document.getElementById('user-active').checked = Boolean(user.active);
+  const isSelf = Number(user.id) === Number(currentUser.id);
+  document.getElementById('user-role').disabled = isSelf;
+  document.getElementById('user-active').disabled = isSelf;
+  document.getElementById('user-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function cancelUserEdit() {
+  document.getElementById('user-form').reset();
+  showUsernameError('');
+  document.getElementById('user-role').disabled = false;
+  document.getElementById('user-active').disabled = false;
+  setUserFormMode(null);
+}
+
+async function saveUser(event) {
+  event.preventDefault();
+  if (busy) {
+    showToast('Please wait for the current operation to finish.');
+    return;
+  }
+
+  const username = document.getElementById('user-username').value;
+  if (!USERNAME_PATTERN.test(username)) {
+    showUsernameError(USERNAME_ERROR);
+    showToast(USERNAME_ERROR);
+    return;
+  }
+  showUsernameError('');
+
+  const full_name = document.getElementById('user-full-name').value.trim();
+  const email = document.getElementById('user-email').value.trim();
+  const role = document.getElementById('user-role').value;
+  const body = { username, full_name, email, role };
+  if (editingUserId !== null) {
+    const original = adminUsers.find(user => Number(user.id) === Number(editingUserId));
+    body.active = document.getElementById('user-active').checked;
+    if (original && Number(original.id) === Number(currentUser.id)) body.role = original.role;
+  } else {
+    body.password = document.getElementById('user-password').value;
+    if (body.password.length < 8) {
+      showToast('Password must be at least 8 characters.');
+      return;
+    }
+  }
+  if (!full_name) {
+    showToast('Full name is required.');
+    return;
+  }
+
+  busy = true;
+  try {
+    const editingId = editingUserId;
+    const res = await fetch(
+      editingId === null ? '/api/auth/users' : `/api/auth/users/${editingId}`,
+      {
+        method: editingId === null ? 'POST' : 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      }
+    );
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not save user');
+    showToast(editingId === null ? 'User created.' : 'User updated.', 'success');
+    cancelUserEdit();
+    await loadAdminUsers();
+  } catch (err) {
+    if (err.message === USERNAME_ERROR) showUsernameError(USERNAME_ERROR);
+    showToast(err.message || 'Could not save user');
+  } finally {
+    busy = false;
+  }
+}
+
+async function handleUserAction(event) {
+  const button = event.target.closest('button[data-user-action]');
+  if (!button || button.disabled) return;
+  const id = Number(button.dataset.userId);
+  const user = adminUsers.find(item => Number(item.id) === id);
+  if (!user) return;
+  if (button.dataset.userAction === 'edit') {
+    editUser(id);
+    return;
+  }
+  if (busy) {
+    showToast('Please wait for the current operation to finish.');
+    return;
+  }
+  if (button.dataset.userAction === 'toggle') {
+    const active = !user.active;
+    if (!confirm(`${active ? 'Activate' : 'Deactivate'} ${user.username}?`)) return;
+    busy = true;
+    try {
+      const res = await fetch(`/api/auth/users/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: user.username,
+          full_name: user.full_name,
+          email: user.email,
+          role: user.role,
+          active
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not update user');
+      showToast(`User ${active ? 'activated' : 'deactivated'}.`, 'success');
+      await loadAdminUsers();
+    } catch (err) {
+      showToast(err.message || 'Could not update user');
+    } finally {
+      busy = false;
+    }
+    return;
+  }
+  if (button.dataset.userAction === 'reset') {
+    const new_password = prompt(`Enter a new password for ${user.username} (at least 8 characters):`);
+    if (new_password === null) return;
+    if (new_password.length < 8) {
+      showToast('Password must be at least 8 characters.');
+      return;
+    }
+    busy = true;
+    try {
+      const res = await fetch(`/api/auth/users/${id}/reset-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ new_password })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not reset password');
+      showToast('Password reset.', 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not reset password');
+    } finally {
+      busy = false;
+    }
+  }
+}
+
+document.getElementById('users-table-body').addEventListener('click', handleUserAction);
+const usernameInput = document.getElementById('user-username');
+usernameInput.addEventListener('invalid', () => {
+  if (!USERNAME_PATTERN.test(usernameInput.value)) {
+    usernameInput.setCustomValidity(USERNAME_ERROR);
+    showUsernameError(USERNAME_ERROR);
+  }
+});
+usernameInput.addEventListener('input', () => {
+  usernameInput.setCustomValidity('');
+  if (USERNAME_PATTERN.test(usernameInput.value)) showUsernameError('');
+});
 
 function updateWorkflowAssignments() {
   const reviewer = document.querySelector('#f-reviewer-id option:checked')?.dataset.name || 'Unassigned';
@@ -2357,6 +2674,7 @@ window.showPage = function(name) {
   if (name === 'dashboard')       loadDashboard();
   if (name === 'my-submissions')  loadMySubmissions();
   if (name === 'pending-review')  loadPendingReview();
+  if (name === 'users-roles')     loadAdminUsers();
 };
 
 // Add logout to user pill
