@@ -640,12 +640,12 @@ body.mode-international .domestic-col { display: none; }
     <div class="nav-item" onclick="showPage('my-submissions')">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
       My Submissions
-      <span class="nav-badge">3</span>
+      <span class="nav-badge" id="my-submissions-badge" style="display:none"></span>
     </div>
     <div class="nav-item" onclick="showPage('pending-review')">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
       <span id="pending-review-nav-label">Pending Review</span>
-      <span class="nav-badge" id="pending-review-badge">0</span>
+      <span class="nav-badge" id="pending-review-badge" style="display:none"></span>
     </div>
   </div>
 
@@ -709,23 +709,22 @@ body.mode-international .domestic-col { display: none; }
       <div class="summary-grid">
         <div class="summary-card accent-card">
           <div class="s-label">Total this month</div>
-          <div class="s-value">₹4.2L</div>
-          <div class="s-sub">12 submissions</div>
+          <div class="s-value" id="dashboard-month-total">—</div>
+          <div class="s-sub" id="dashboard-month-count"></div>
         </div>
         <div class="summary-card">
           <div class="s-label">Pending review</div>
-          <div class="s-value">2</div>
-          <div class="s-sub">Avg. 1.4 days</div>
+          <div class="s-value" id="dashboard-pending-count">—</div>
+          <div class="s-sub" id="dashboard-awaiting-approval"></div>
         </div>
         <div class="summary-card">
           <div class="s-label">Approved</div>
-          <div class="s-value">8</div>
-          <div class="s-sub">₹3.1L cleared</div>
+          <div class="s-value" id="dashboard-approved-count">—</div>
+          <div class="s-sub" id="dashboard-approved-total"></div>
         </div>
         <div class="summary-card">
           <div class="s-label">International</div>
-          <div class="s-value">3</div>
-          <div class="s-sub">2 currencies</div>
+          <div class="s-value" id="dashboard-international-count">—</div>
         </div>
       </div>
 
@@ -915,7 +914,7 @@ body.mode-international .domestic-col { display: none; }
           <div class="field-grid">
             <div class="field">
               <label>Traveller name <span class="req">*</span></label>
-              <input type="text" id="f-traveller-name" value="Malbin Antony" />
+              <input type="text" id="f-traveller-name" />
             </div>
             <div class="field">
               <label>Vendor code</label>
@@ -1681,6 +1680,7 @@ async function initApp() {
     applyRoleUI(currentUser);
     await loadDashboard();
     await loadMySubmissions();
+    await loadPendingReview();
     loadFxRates();
     loadUsers();
     if (currentUser.role === 'admin') loadAdminUsers();
@@ -1698,6 +1698,9 @@ async function apiLogout() {
 function applyRoleUI(user) {
   document.getElementById('admin-nav-section').style.display =
     user.role === 'admin' ? '' : 'none';
+  const travellerName = document.getElementById('f-traveller-name');
+  travellerName.value = user.full_name;
+  travellerName.readOnly = user.role === 'traveller';
 
   // Update sidebar user pill
   document.querySelector('.avatar').textContent =
@@ -2048,15 +2051,24 @@ async function loadDashboard() {
       return d.getMonth() === n.getMonth() && d.getFullYear() === n.getFullYear();
     });
     const totalAmt  = thisMonth.reduce((s, t) => s + Number(t.grand_total_inr || 0), 0);
-    const pending   = trips.filter(t => ['submitted','returned'].includes(t.status)).length;
-    const approved  = trips.filter(t => t.status === 'approved').length;
+    const pending = trips.filter(t => ['submitted','returned'].includes(t.status));
+    const reviewedCount = trips.filter(t => t.status === 'reviewed').length;
+    const approvedTrips = trips.filter(t => t.status === 'approved');
+    const approvedPaidTotal = trips
+      .filter(t => ['approved','paid'].includes(t.status))
+      .reduce((sum, t) => sum + Number(t.grand_total_inr || 0), 0);
     const intl      = trips.filter(t => t.trip_type === 'international').length;
 
-    const cards = document.querySelectorAll('.summary-card .s-value');
-    if (cards[0]) cards[0].textContent = '₹' + fmtLakh(totalAmt);
-    if (cards[1]) cards[1].textContent = pending;
-    if (cards[2]) cards[2].textContent = approved;
-    if (cards[3]) cards[3].textContent = intl;
+    document.getElementById('dashboard-month-total').textContent = '₹' + fmtLakh(totalAmt);
+    document.getElementById('dashboard-month-count').textContent =
+      `${thisMonth.length} submission${thisMonth.length === 1 ? '' : 's'}`;
+    document.getElementById('dashboard-pending-count').textContent = pending.length;
+    document.getElementById('dashboard-awaiting-approval').textContent =
+      `${reviewedCount} awaiting approval`;
+    document.getElementById('dashboard-approved-count').textContent = approvedTrips.length;
+    document.getElementById('dashboard-approved-total').textContent =
+      `₹${formatMoney(approvedPaidTotal)} approved/paid`;
+    document.getElementById('dashboard-international-count').textContent = intl;
 
     // Recent trips table
     const tbody = document.querySelector('#page-dashboard .list-table tbody');
@@ -2085,7 +2097,8 @@ async function loadMySubmissions() {
   try {
     const res   = await fetch('/api/trips');
     if (!res.ok) return;
-    const trips = await res.json();
+    const allTrips = await res.json();
+    const trips = allTrips.filter(t => Number(t.traveller_id) === Number(currentUser.id));
 
     const tbody = document.querySelector('#page-my-submissions .list-table tbody');
     if (!tbody) return;
@@ -2105,8 +2118,11 @@ async function loadMySubmissions() {
     });
 
     // Update badge count
-    const badge = document.querySelectorAll('.nav-badge')[0];
-    if (badge) badge.textContent = trips.length;
+    const badge = document.getElementById('my-submissions-badge');
+    if (badge) {
+      badge.textContent = tbody.rows.length;
+      badge.style.display = tbody.rows.length ? '' : 'none';
+    }
   } catch (e) { console.error(e); }
 }
 
@@ -2148,7 +2164,10 @@ async function loadPendingReview() {
     });
 
     const badge = document.getElementById('pending-review-badge');
-    if (badge) badge.textContent = trips.length;
+    if (badge) {
+      badge.textContent = tbody.rows.length;
+      badge.style.display = tbody.rows.length ? '' : 'none';
+    }
   } catch (e) { console.error(e); }
 }
 
@@ -2196,6 +2215,7 @@ function resetTripForm() {
   currentTripId = null;
   const page = document.getElementById('page-new-trip');
   page.querySelectorAll('input').forEach(input => { input.value = ''; });
+  document.getElementById('f-traveller-name').value = currentUser.full_name;
   page.querySelectorAll('select').forEach(select => { select.selectedIndex = 0; });
   toggleBillable('');
   setMode('domestic');
