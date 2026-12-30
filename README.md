@@ -77,6 +77,12 @@ open http://localhost:3000
 | PUT    | /api/trips/:id    | Update trip          |
 | DELETE | /api/trips/:id    | Soft delete          |
 
+### Reports (admin, accounts, director, approver)
+| Method | Endpoint                | Description                                      |
+|--------|-------------------------|--------------------------------------------------|
+| GET    | /api/reports/expenses   | Filter trips by date, type, status, customer, traveller |
+| GET    | /api/reports/summary    | Totals by month and status; international total |
+
 ### Workflow
 | Method | Endpoint                     | Role needed         |
 |--------|------------------------------|---------------------|

@@ -649,17 +649,17 @@ body.mode-international .domestic-col { display: none; }
     </div>
   </div>
 
-  <div class="sidebar-section">
+  <div class="sidebar-section" id="reports-nav-section">
     <div class="sidebar-section-label">Reports</div>
-    <div class="nav-item">
+    <div class="nav-item" onclick="showPage('all-expenses')">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
       All Expenses
     </div>
-    <div class="nav-item">
+    <div class="nav-item" onclick="showPage('by-period')">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
       By Period
     </div>
-    <div class="nav-item">
+    <div class="nav-item" onclick="showPage('international')">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
       International
     </div>
@@ -1274,6 +1274,97 @@ body.mode-international .domestic-col { display: none; }
     </div>
   </div>
 
+  <div id="page-all-expenses" class="page">
+    <div class="topbar"><div><div class="topbar-title">All Expenses</div><div class="topbar-sub">Filter and export trip expenses</div></div></div>
+    <div class="content">
+      <div class="form-card">
+        <div class="form-card-header"><div class="form-card-title">Filters</div></div>
+        <form class="form-card-body" onsubmit="loadReportPage('all-expenses', event)">
+          <div class="field-grid field-grid-4">
+            <div class="field"><label>From</label><input name="from" type="date"></div>
+            <div class="field"><label>To</label><input name="to" type="date"></div>
+            <div class="field"><label>Trip type</label><select name="type"><option value="">All types</option><option value="domestic">Domestic</option><option value="international">International</option></select></div>
+            <div class="field"><label>Status</label><select name="status"><option value="">All statuses</option><option value="draft">Draft</option><option value="submitted">Submitted</option><option value="returned">Returned</option><option value="reviewed">Reviewed</option><option value="approved">Approved</option><option value="paid">Paid</option></select></div>
+            <div class="field"><label>Customer</label><input name="customer" type="search" maxlength="200"></div>
+            <div class="field"><label>Traveller</label><input name="traveller" type="search" maxlength="200"></div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:16px"><button class="btn btn-primary" type="submit">Apply filters</button><button class="btn btn-ghost" type="button" onclick="resetReportFilters('all-expenses')">Reset</button></div>
+        </form>
+      </div>
+      <div class="form-card">
+        <div class="form-card-header"><div class="form-card-title">Results</div><button class="btn btn-ghost btn-sm" type="button" onclick="exportReportCsv('all-expenses')">Export CSV</button></div>
+        <div class="form-card-body" style="padding:0;overflow-x:auto"><table class="list-table">
+          <thead><tr><th>Tracking No.</th><th>Traveller</th><th>Customer</th><th>Type</th><th>Status</th><th>Start date</th><th>End date</th><th>Total (INR)</th></tr></thead>
+          <tbody id="report-results-all-expenses"><tr><td colspan="8" class="empty-state">Apply filters to load expenses.</td></tr></tbody>
+        </table></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="page-by-period" class="page">
+    <div class="topbar"><div><div class="topbar-title">Expenses by Period</div><div class="topbar-sub">Monthly and status summaries with filterable trip details</div></div></div>
+    <div class="content">
+      <div class="summary-grid" style="grid-template-columns:1fr">
+        <div class="summary-card accent-card"><div class="s-label">International expenses total</div><div class="s-value" id="report-international-total">₹0.00</div><div class="s-sub">All active international trips</div></div>
+      </div>
+      <div class="form-card">
+        <div class="form-card-header"><div class="form-card-title">Totals by month</div></div>
+        <div class="form-card-body" style="padding:0;overflow-x:auto"><table class="list-table"><thead><tr><th>Month</th><th>Trips</th><th>Total (INR)</th></tr></thead><tbody id="report-summary-months"><tr><td colspan="3" class="empty-state">Loading summary...</td></tr></tbody></table></div>
+      </div>
+      <div class="form-card">
+        <div class="form-card-header"><div class="form-card-title">Totals by status</div></div>
+        <div class="form-card-body" style="padding:0;overflow-x:auto"><table class="list-table"><thead><tr><th>Status</th><th>Trips</th><th>Total (INR)</th></tr></thead><tbody id="report-summary-statuses"><tr><td colspan="3" class="empty-state">Loading summary...</td></tr></tbody></table></div>
+      </div>
+      <div class="form-card">
+        <div class="form-card-header"><div class="form-card-title">Filters</div></div>
+        <form class="form-card-body" onsubmit="loadReportPage('by-period', event)">
+          <div class="field-grid field-grid-4">
+            <div class="field"><label>From</label><input name="from" type="date"></div>
+            <div class="field"><label>To</label><input name="to" type="date"></div>
+            <div class="field"><label>Trip type</label><select name="type"><option value="">All types</option><option value="domestic">Domestic</option><option value="international">International</option></select></div>
+            <div class="field"><label>Status</label><select name="status"><option value="">All statuses</option><option value="draft">Draft</option><option value="submitted">Submitted</option><option value="returned">Returned</option><option value="reviewed">Reviewed</option><option value="approved">Approved</option><option value="paid">Paid</option></select></div>
+            <div class="field"><label>Customer</label><input name="customer" type="search" maxlength="200"></div>
+            <div class="field"><label>Traveller</label><input name="traveller" type="search" maxlength="200"></div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:16px"><button class="btn btn-primary" type="submit">Apply filters</button><button class="btn btn-ghost" type="button" onclick="resetReportFilters('by-period')">Reset</button></div>
+        </form>
+      </div>
+      <div class="form-card">
+        <div class="form-card-header"><div class="form-card-title">Filtered expenses</div><button class="btn btn-ghost btn-sm" type="button" onclick="exportReportCsv('by-period')">Export CSV</button></div>
+        <div class="form-card-body" style="padding:0;overflow-x:auto"><table class="list-table">
+          <thead><tr><th>Tracking No.</th><th>Traveller</th><th>Customer</th><th>Type</th><th>Status</th><th>Start date</th><th>End date</th><th>Total (INR)</th></tr></thead>
+          <tbody id="report-results-by-period"><tr><td colspan="8" class="empty-state">Apply filters to load expenses.</td></tr></tbody>
+        </table></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="page-international" class="page">
+    <div class="topbar"><div><div class="topbar-title">International Expenses</div><div class="topbar-sub">Filter and export international trips</div></div></div>
+    <div class="content">
+      <div class="form-card">
+        <div class="form-card-header"><div class="form-card-title">Filters</div></div>
+        <form class="form-card-body" onsubmit="loadReportPage('international', event)">
+          <div class="field-grid field-grid-4">
+            <div class="field"><label>From</label><input name="from" type="date"></div>
+            <div class="field"><label>To</label><input name="to" type="date"></div>
+            <div class="field"><label>Status</label><select name="status"><option value="">All statuses</option><option value="draft">Draft</option><option value="submitted">Submitted</option><option value="returned">Returned</option><option value="reviewed">Reviewed</option><option value="approved">Approved</option><option value="paid">Paid</option></select></div>
+            <div class="field"><label>Customer</label><input name="customer" type="search" maxlength="200"></div>
+            <div class="field"><label>Traveller</label><input name="traveller" type="search" maxlength="200"></div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:16px"><button class="btn btn-primary" type="submit">Apply filters</button><button class="btn btn-ghost" type="button" onclick="resetReportFilters('international')">Reset</button></div>
+        </form>
+      </div>
+      <div class="form-card">
+        <div class="form-card-header"><div class="form-card-title">Results</div><button class="btn btn-ghost btn-sm" type="button" onclick="exportReportCsv('international')">Export CSV</button></div>
+        <div class="form-card-body" style="padding:0;overflow-x:auto"><table class="list-table">
+          <thead><tr><th>Tracking No.</th><th>Traveller</th><th>Customer</th><th>Type</th><th>Status</th><th>Start date</th><th>End date</th><th>Total (INR)</th></tr></thead>
+          <tbody id="report-results-international"><tr><td colspan="8" class="empty-state">Apply filters to load expenses.</td></tr></tbody>
+        </table></div>
+      </div>
+    </div>
+  </div>
+
 </main>
 
 <!-- Toast -->
@@ -1617,13 +1708,21 @@ function updateDays() {
 function showPage(name) {
   if (name === 'users-roles' && (!currentUser || currentUser.role !== 'admin')) {
     showToast('Admin access required.');
-    return;
+    return false;
   }
+  if (['all-expenses', 'by-period', 'international'].includes(name) &&
+      (!currentUser || !['admin', 'accounts', 'director', 'approver'].includes(currentUser.role))) {
+    showToast('Reports access required.');
+    return false;
+  }
+  const page = document.getElementById('page-' + name);
+  if (!page) return false;
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
-  document.getElementById('page-' + name).classList.add('active');
-  const map = {'dashboard':0,'new-trip':1,'my-submissions':2,'pending-review':3,'users-roles':7};
+  page.classList.add('active');
+  const map = {'dashboard':0,'new-trip':1,'my-submissions':2,'pending-review':3,'all-expenses':4,'by-period':5,'international':6,'users-roles':7};
   document.querySelectorAll('.nav-item')[map[name]]?.classList.add('active');
+  return true;
 }
 
 function saveDraft() { showToast('Draft saved — YTS-DOM-2024-0005', 'success'); }
@@ -1668,6 +1767,7 @@ addRow(); addRow(); addRow();
 <script>
 // ── Auth ──────────────────────────────────────────────────
 let currentUser = null;
+let reportBusy = false;
 const USERNAME_PATTERN = /^[a-z0-9._-]{3,30}$/;
 const USERNAME_ERROR = 'Username must be 3 to 30 characters and contain only lowercase letters, digits, dots, underscores or hyphens.';
 
@@ -1698,6 +1798,8 @@ async function apiLogout() {
 function applyRoleUI(user) {
   document.getElementById('admin-nav-section').style.display =
     user.role === 'admin' ? '' : 'none';
+  document.getElementById('reports-nav-section').style.display =
+    ['admin', 'accounts', 'director', 'approver'].includes(user.role) ? '' : 'none';
   const travellerName = document.getElementById('f-traveller-name');
   travellerName.value = user.full_name;
   travellerName.readOnly = user.role === 'traveller';
@@ -2659,6 +2761,161 @@ function formatDateInput(value) {
   return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10);
 }
 
+const reportRows = {
+  'all-expenses': [],
+  'by-period': [],
+  international: []
+};
+
+function escapeReportHtml(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, char => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  }[char]));
+}
+
+function formatReportMoney(value) {
+  return Number(value || 0).toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+}
+
+function renderReportRows(pageName, rows) {
+  const tbody = document.getElementById(`report-results-${pageName}`);
+  const total = rows.reduce((sum, row) => sum + Number(row.grand_total_inr || 0), 0);
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="8" class="empty-state">No expenses match these filters.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(row => `<tr>
+    <td><span class="tracking-mono">${escapeReportHtml(row.tracking_no)}</span></td>
+    <td>${escapeReportHtml(row.traveller_name)}</td>
+    <td>${escapeReportHtml(row.customer_name || '—')}</td>
+    <td>${escapeReportHtml(row.trip_type)}</td>
+    <td>${escapeReportHtml(row.status)}</td>
+    <td>${escapeReportHtml(fmtDate(row.travel_start_date))}</td>
+    <td>${escapeReportHtml(fmtDate(row.travel_end_date))}</td>
+    <td style="text-align:right">₹${formatReportMoney(row.grand_total_inr)}</td>
+  </tr>`).join('') + `<tr>
+    <td colspan="7" style="font-weight:600;text-align:right">Total</td>
+    <td style="font-weight:600;text-align:right">₹${formatReportMoney(total)}</td>
+  </tr>`;
+}
+
+function renderReportSummary(summary) {
+  document.getElementById('report-international-total').textContent =
+    `₹${formatReportMoney(summary.international_total_inr)}`;
+  const months = document.getElementById('report-summary-months');
+  months.innerHTML = summary.by_month.length
+    ? summary.by_month.map(row => `<tr>
+        <td>${escapeReportHtml(row.month)}</td>
+        <td>${escapeReportHtml(row.trip_count)}</td>
+        <td>₹${formatReportMoney(row.total_inr)}</td>
+      </tr>`).join('')
+    : '<tr><td colspan="3" class="empty-state">No monthly totals available.</td></tr>';
+  const statuses = document.getElementById('report-summary-statuses');
+  statuses.innerHTML = summary.by_status.length
+    ? summary.by_status.map(row => `<tr>
+        <td>${escapeReportHtml(row.status)}</td>
+        <td>${escapeReportHtml(row.trip_count)}</td>
+        <td>₹${formatReportMoney(row.total_inr)}</td>
+      </tr>`).join('')
+    : '<tr><td colspan="3" class="empty-state">No status totals available.</td></tr>';
+}
+
+async function loadReportPage(pageName, event) {
+  if (event) event.preventDefault();
+  if (!currentUser || !['admin', 'accounts', 'director', 'approver'].includes(currentUser.role)) {
+    showToast('Reports access required.');
+    return;
+  }
+  if (reportBusy) {
+    showToast('Please wait for the current operation to finish.');
+    return;
+  }
+
+  const form = document.querySelector(`#page-${pageName} form`);
+  const params = new URLSearchParams();
+  for (const name of ['from', 'to', 'type', 'status', 'customer', 'traveller']) {
+    const field = form.elements.namedItem(name);
+    if (field && field.value.trim()) params.set(name, field.value.trim());
+  }
+  if (pageName === 'international') params.set('type', 'international');
+
+  reportBusy = true;
+  try {
+    const requests = [fetch(`/api/reports/expenses?${params.toString()}`)];
+    if (pageName === 'by-period') requests.push(fetch('/api/reports/summary'));
+    const responses = await Promise.all(requests);
+    const results = await Promise.all(responses.map(async response => {
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not load reports.');
+      return data;
+    }));
+    reportRows[pageName] = results[0];
+    renderReportRows(pageName, results[0]);
+    if (pageName === 'by-period') renderReportSummary(results[1]);
+  } catch (err) {
+    showToast(err.message || 'Could not load reports.');
+  } finally {
+    reportBusy = false;
+  }
+}
+
+function resetReportFilters(pageName) {
+  if (reportBusy) {
+    showToast('Please wait for the current operation to finish.');
+    return;
+  }
+  document.querySelector(`#page-${pageName} form`).reset();
+  loadReportPage(pageName);
+}
+
+function exportReportCsv(pageName) {
+  if (reportBusy) {
+    showToast('Please wait for the current operation to finish.');
+    return;
+  }
+  const rows = reportRows[pageName];
+  if (!rows.length) {
+    showToast('There are no filtered rows to export.');
+    return;
+  }
+  const columns = [
+    ['Tracking No.', 'tracking_no'],
+    ['Traveller', 'traveller_name'],
+    ['Customer', 'customer_name'],
+    ['Trip Type', 'trip_type'],
+    ['Status', 'status'],
+    ['Start Date', 'travel_start_date'],
+    ['End Date', 'travel_end_date'],
+    ['Grand Total (INR)', 'grand_total_inr']
+  ];
+  const csvCell = value => {
+    let text = String(value == null ? '' : value);
+    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+    return `"${text.replace(/"/g, '""')}"`;
+  };
+  const csv = [
+    columns.map(([label]) => csvCell(label)).join(','),
+    ...rows.map(row => columns.map(([, key]) => csvCell(
+      key === 'grand_total_inr' ? Number(row[key] || 0).toFixed(2) : row[key]
+    )).join(','))
+  ].join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${pageName}-report.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
 function fmtLakh(n) {
   if (n >= 10000000) return (n/10000000).toFixed(1) + 'Cr';
   if (n >= 100000)   return (n/100000).toFixed(1) + 'L';
@@ -2690,11 +2947,12 @@ function actionBtn(t) {
 // Patch showPage to load data on tab switch
 const _origShowPage = showPage;
 window.showPage = function(name) {
-  _origShowPage(name);
+  if (!_origShowPage(name)) return;
   if (name === 'dashboard')       loadDashboard();
   if (name === 'my-submissions')  loadMySubmissions();
   if (name === 'pending-review')  loadPendingReview();
   if (name === 'users-roles')     loadAdminUsers();
+  if (['all-expenses', 'by-period', 'international'].includes(name)) loadReportPage(name);
 };
 
 // Add logout to user pill
