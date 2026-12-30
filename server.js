@@ -10,6 +10,7 @@ const tripRoutes     = require('./routes/trips');
 const workflowRoutes = require('./routes/workflow');
 const fxRoutes       = require('./routes/fx');
 const fileRoutes     = require('./routes/files');
+const reportsRoutes  = require('./routes/reports');
 const { pool } = require('./db');
 
 const app  = express();
@@ -46,6 +47,7 @@ app.use('/api/trips',    tripRoutes);
 app.use('/api/workflow', workflowRoutes);
 app.use('/api/fx',       fxRoutes);
 app.use('/api/files',    fileRoutes);
+app.use('/api/reports',  reportsRoutes);
 
 // ── Page routes ─────────────────────────────────────────────
 app.get('/login',    (_req, res) => res.sendFile(path.join(__dirname, 'public', 'login.html')));
